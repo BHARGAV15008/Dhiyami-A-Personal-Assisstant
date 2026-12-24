@@ -1,0 +1,32 @@
+[package]
+name = "dhiyami-python"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "dhiyami_rust"
+crate-type = ["cdylib"]
+
+[dependencies]
+dhiyami-core = { path = "../dhiyami-core" }
+dhiyami-engine = { path = "../dhiyami-engine" }
+dhiyami-security = { path = "../dhiyami-security" }
+dhiyami-tools = { path = "../dhiyami-tools" }
+dhiyami-agents = { path = "../dhiyami-agents" }
+dhiyami-traces = { path = "../dhiyami-traces" }
+dhiyami-telemetry = { path = "../dhiyami-telemetry" }
+dhiyami-learning = { path = "../dhiyami-learning" }
+dhiyami-mcp = { path = "../dhiyami-mcp" }
+dhiyami-sessions = { path = "../dhiyami-sessions" }
+dhiyami-workflow = { path = "../dhiyami-workflow" }
+dhiyami-skills = { path = "../dhiyami-skills" }
+dhiyami-recipes = { path = "../dhiyami-recipes" }
+dhiyami-templates = { path = "../dhiyami-templates" }
+dhiyami-a2a = { path = "../dhiyami-a2a" }
+dhiyami-scheduler = { path = "../dhiyami-scheduler" }
+pyo3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+once_cell = { workspace = true }
+parking_lot = { workspace = true }
