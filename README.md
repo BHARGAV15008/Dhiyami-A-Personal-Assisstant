@@ -1,73 +1,156 @@
 <div align="center">
 
-<img src="assets/dhiyami-banner.png" alt="Dhiyami banner" width="100%" />
+<img src="assets/dhiyami-logo.png" alt="Dhiyami logo" width="120" />
 
 # Dhiyami
 
-### Local-First Personal AI, Security & OS Automation Platform
+### Personal AI, On Personal Devices
 
-**Five composable AI primitives · Multi-engine inference · Agentic tools & memory · Local security workbench · Voice HUD & desktop automation**
+**A local-first personal AI platform: multi-engine inference, tool-using agents, persistent memory, voice HUD, desktop automation, and a built-in security & operations studio.**
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11--3.13-blue.svg)](pyproject.toml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22.22-green.svg)](frontend/package.json)
 [![Rust](https://img.shields.io/badge/rust-1.89-orange.svg)](rust/rust-toolchain.toml)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB.svg)](frontend/src-tauri/Cargo.toml)
 [![Local-first](https://img.shields.io/badge/default%20bind-127.0.0.1-success.svg)](#security--privacy)
 
-**[Quick Start](#quick-start)** · **[Features](#features)** · **[Architecture](#architecture)** · **[Tech Stack](TECH_STACK.md)** · **[Documentation](#documentation)** · **[Verification](#verification--testing)**
+<img src="assets/dhiyami-banner.png" alt="Dhiyami banner" width="100%" />
+
+**[Quick Start](#quick-start)** · **[Features](#features)** · **[Architecture](#architecture)** · **[Tech Stack](TECH_STACK.md)** · **[Documentation](#documentation)** · **[Support](#support-dhiyami)**
 
 </div>
 
 ---
 
-## Overview
+## Table of Contents
 
-**Dhiyami** is a local-first personal AI framework and desktop platform. It combines a modular Python agent runtime, native Rust acceleration, an OpenAI-compatible API server, a React/Tauri HUD, a local operations/security studio, and an optional Next.js/Electron companion assistant (`Assistant/`).
+- [What is Dhiyami?](#what-is-dhiyami)
+- [See It in Action](#see-it-in-action)
+- [Core Primitives](#core-primitives)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Tech Stack at a Glance](#tech-stack-at-a-glance)
+- [Quick Start](#quick-start)
+- [Configuration & Local State](#configuration--local-state)
+- [Security & Privacy](#security--privacy)
+- [Project Layout](#project-layout)
+- [Verification & Testing](#verification--testing)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Support Dhiyami](#support-dhiyami)
+- [License & Attribution](#license--attribution)
 
-Dhiyami is built around the **[five composable primitives](docs/architecture/overview.md)**:
+---
+
+## What is Dhiyami?
+
+**Dhiyami** is a local-first personal AI framework and desktop platform. It brings together a modular Python agent runtime, native Rust acceleration, an OpenAI-compatible API server, a React/Tauri voice HUD, a local operations & security studio, and an optional Next.js/Electron companion assistant (`Assistant/`).
+
+It runs on your hardware by default. Cloud providers, connectors, analytics, and remote deployment are **opt-in** and configured explicitly.
+
+| Component | What it gives you |
+|---|---|
+| **Python runtime** | Agents, tools, memory/RAG, learning, evaluation, channels, CLI and SDK |
+| **Inference layer** | One interface across local engines (Ollama, vLLM, SGLang, llama.cpp, MLX, …) and cloud APIs |
+| **Web + Desktop HUD** | Chat, voices, 3D/WebGL neural orb, vision mode, gestures, biometric gate |
+| **Operations Studio** | Automation, approvals, vault, reminders, security workbench, pentest & bug-bounty tools |
+| **AURA Assistant** | Optional companion app for chat, agents, knowledge, memory and security workflows |
+| **Rust workspace** | 17 crates + PyO3 extension (`dhiyami_rust`) for native memory, workflow, security, scheduling and telemetry |
+
+---
+
+## See It in Action
+
+<div align="center">
+
+<img src="assets/dhiyami_demo_reel.webp" alt="Dhiyami demo reel" width="100%" />
+
+</div>
+
+### Voice HUD & Pilot Demos
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/dhiyami-demo.gif" alt="Dhiyami voice HUD demo" width="100%" />
+      <br />
+      <b>Voice HUD</b> — wake word, streaming voice and the reactive neural orb
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/pilot-demo.gif" alt="Dhiyami pilot demo" width="100%" />
+      <br />
+      <b>Pilot</b> — natural-language control of apps, windows and workflows
+    </td>
+  </tr>
+</table>
+
+### Multiple Looks, One Brain
+
+Pick a HUD style that fits your setup — from the classic filament web to the Live2D-style orb and custom themes. Switch any time from **Settings → Core**.
+
+<div align="center">
+
+<img src="assets/dhiyami-looks.png" alt="Dhiyami HUD looks and themes" width="100%" />
+
+</div>
+
+---
+
+## Core Primitives
+
+Dhiyami is built around **five composable primitives** — each can be swapped independently:
 
 | Primitive | Responsibility |
 |---|---|
-| **Intelligence** | Model catalog, hardware-aware model selection, and routing defaults |
+| **Intelligence** | Model catalog, hardware-aware model selection, routing defaults |
 | **Engine** | Uniform inference runtime across local and cloud backends |
-| **Agents** | Pluggable single-turn, tool-using, ReAct, research, and operative agents |
-| **Tools & Memory** | Local tools, MCP connectors, persistent retrieval, and indexed knowledge |
-| **Learning** | Traces, telemetry, evaluation, optimization, and feedback-driven routing |
+| **Agents** | Pluggable single-turn, tool-using, ReAct, research and operative agents |
+| **Tools & Memory** | Local tools, MCP connectors, persistent retrieval and indexed knowledge |
+| **Learning** | Traces, telemetry, evaluation, optimization and feedback-driven routing |
 
-The default security posture is **loopback-only and local-first**. Cloud providers, connectors, analytics, and remote deployment are opt-in and configured explicitly.
+Read the full model in [docs/architecture/overview.md](docs/architecture/overview.md).
 
 ---
 
 ## Features
 
 ### Local AI Runtime
-- **Multi-engine inference:** Ollama, vLLM, SGLang, llama.cpp, MLX, LM Studio, LiteLLM, OpenAI-compatible servers, cloud providers, NVIDIA NIM, OmniRoute, Apple Foundation Models (`afm`), and Gemma CPP.
-- **Agent system:** `simple`, `orchestrator`, `native_react`, `rlm`, `openhands`, `claude_code`, `operative`, `monitor_operative`, research, digest, and channel agents.
-- **Tools & MCP:** Calculator, file I/O, shell execution, browser automation, web search, code interpreter, memory, PDF, Git, voice/TTS, channel messaging, agent spawning, scheduled tasks, and external MCP servers.
-- **Memory & RAG:** SQLite/FTS5 default with optional FAISS, ColBERTv2, BM25, and Hybrid RRF backends; local indexing, search, chunking, and context injection.
-- **OpenAI-compatible API:** `dhiyami serve` exposes chat completions, models, health, streaming, memory, agent, telemetry, and workflow endpoints.
-- **Python SDK:** High-level `dhiyami` class with `ask()`, `ask_full()`, memory handles, agents, and lifecycle management.
-- **Rust workspace:** 17 crates with a PyO3/maturin extension (`dhiyami_rust`) for native memory, workflow, security, scheduling, and telemetry primitives.
+- **Multi-engine inference:** Ollama, vLLM, SGLang, llama.cpp, MLX, LM Studio, LiteLLM, OpenAI-compatible servers, cloud providers, NVIDIA NIM, OmniRoute, Apple Foundation Models (`afm`) and Gemma CPP.
+- **Agent system:** `simple`, `orchestrator`, `native_react`, `rlm`, `openhands`, `claude_code`, `operative`, `monitor_operative`, research, digest and channel agents.
+- **Tools & MCP:** Calculator, file I/O, shell execution, browser automation, web search, code interpreter, memory, PDF, Git, voice/TTS, channel messaging, agent spawning, scheduled tasks and external MCP servers.
+- **Memory & RAG:** SQLite/FTS5 default with optional FAISS, ColBERTv2, BM25 and Hybrid RRF backends; local indexing, search, chunking and context injection.
+- **OpenAI-compatible API:** `dhiyami serve` exposes chat completions, models, health, streaming, memory, agent, telemetry and workflow endpoints.
+- **Python SDK:** High-level `dhiyami` class with `ask()`, `ask_full()`, memory handles, agents and lifecycle management.
+- **Rust workspace:** 17 crates with a PyO3/maturin extension (`dhiyami_rust`) for native memory, workflow, security, scheduling and telemetry primitives.
 
 ### Voice HUD, Desktop & OS Automation
-- **Dhiyami Voice HUD** in the web/Tauri frontend with wake word, streaming voice interaction, voice profiles, and a reactive 3D/WebGL HUD.
-- **Tauri 2 desktop app** with tray integration, global shortcuts, autostart, updater, notifications, and native OS bridges.
-- **PC control & automation:** App launching, window/process management, screenshots, OCR/digitalisation, clipboard/workflow helpers, and natural-language OS commands.
-- **Hand gesture control:** MediaPipe hand tracking with Wayland/Sway gesture actions, Air Mouse, and configurable gesture-to-OS mappings.
-- **Biometric gate:** Optional local 34-D voiceprint and 40-D face authorization policy, off by default.
+- **Dhiyami Voice HUD:** Wake word, streaming voice interaction, voice profiles, **Vision mode** (webcam frame Q&A with MediaPipe tracking), a live WebGL2 **neural orb** that reacts to thought, speech, tool calls and errors, plus **shared phone ↔ PC chat history**.
+- **Tauri 2 desktop app:** Tray integration, global shortcuts, autostart, updater, notifications and native OS bridges.
+- **PC control & automation:** App launching, window/process management, screenshots, OCR/digitalisation, clipboard/workflow helpers and natural-language OS commands.
+- **Hand gesture control:** MediaPipe hand tracking with Wayland/Sway gesture actions, Air Mouse and configurable gesture-to-OS mappings.
+- **Biometric gate:** Optional local 34-D voiceprint and 40-D face authorization policy — **off by default**.
 
 ### Security, Research & Operations Studio
-- **Ops & Orchestration server** (`scripts/ops_dev_server.py`): local operations dashboard, multi-agent swarm, custom tools, vault, automations, reminders, channels, and approvals.
-- **Startup Lab:** PII/secret redaction gateway, multi-model evaluation arena, token/cost telemetry, and budget guards.
-- **Authorized pentest & bug-bounty workbench:** ROE scope guard, passive recon, optional `nmap`, CVSS 3.1 reporting, OWASP/LLM red-team suites, and hash-chained audit logs.
-- **Data protection controls:** SSRF checks, secret scanning, content redaction, subprocess sandboxing, SQLite audit trails, and fail-closed container/WASM sandbox modules.
-- **Audio & speech services:** Faster-Whisper, OpenAI Whisper, Deepgram, edge-tts, Kokoro, eSpeak-NG, and browser speech APIs.
-- **Channels & connectors:** Telegram, Discord, Slack, WhatsApp, Gmail/email, Signal, Matrix, Mattermost, Teams, IRC, LINE, Viber, Messenger, Reddit, Mastodon, XMPP, Rocket.Chat, Zulip, Twitch, Nostr, Twilio/SMS, SendBlue, and webhook connectors.
+- **Ops & orchestration server** (`scripts/ops_dev_server.py`): local operations dashboard, multi-agent swarm, custom tools, vault, automations, reminders, channels and approvals.
+- **Startup Lab:** PII/secret redaction gateway, multi-model evaluation arena, token/cost telemetry and budget guards.
+- **Authorized pentest & bug-bounty workbench:** ROE scope guard, passive recon, optional `nmap`, CVSS 3.1 reporting, OWASP/LLM red-team suites and hash-chained audit logs.
+- **Data protection controls:** SSRF checks, secret scanning, content redaction, subprocess sandboxing, SQLite audit trails and fail-closed container/WASM sandbox modules.
+- **Audio & speech services:** Faster-Whisper, OpenAI Whisper, Deepgram, edge-tts, Kokoro, eSpeak-NG and browser speech APIs.
+- **Channels & connectors:** Telegram, Discord, Slack, WhatsApp, Gmail/email, Signal, Matrix, Mattermost, Teams, IRC, LINE, Viber, Messenger, Reddit, Mastodon, XMPP, Rocket.Chat, Zulip, Twitch, Nostr, Twilio/SMS, SendBlue and webhook connectors.
 
 ### AURA Assistant (`Assistant/`)
-- Optional companion app built with **Next.js 16 App Router + React 19 + Electron 45**.
-- Includes chat, agents/tasks, knowledge, memory, security workbench, voice, digitalisation, visualisation, settings, and billing/auth API routes.
-- Ships with Vitest tests, TypeScript typechecking, and Electron Forge packaging (ZIP for macOS, Squirrel for Windows, DEB for Linux).
+
+<table>
+  <tr>
+    <td width="88" valign="top">
+      <img src="assets/dhiyami-slack-icon.png" alt="Dhiyami integrations icon" width="72" />
+    </td>
+    <td valign="top">
+      Optional companion app built with <b>Next.js 16 App Router + React 19 + Electron 45</b>. Includes chat, agents/tasks, knowledge, memory, security workbench, voice, digitalisation, visualisation, settings, and billing/auth API routes. Ships with Vitest tests, TypeScript typechecking and Electron Forge packaging (ZIP for macOS, Squirrel for Windows, DEB for Linux).
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -136,7 +219,7 @@ For the detailed architectural model, see [docs/architecture/overview.md](docs/a
 | **Deployment** | Docker, Docker Compose, Render, systemd, launchd, Windows service scripts |
 | **Testing** | Vitest, Python `unittest`/`pytest`, compileall, TypeScript, shell syntax checks |
 
-Full layer-by-layer details, versions, optional dependencies, and deployment notes: **[TECH_STACK.md](TECH_STACK.md)**.
+Full layer-by-layer details, versions, optional dependencies and deployment notes: **[TECH_STACK.md](TECH_STACK.md)**.
 
 ---
 
@@ -186,13 +269,17 @@ cd frontend && npm run dev
 ```
 
 Open:
-- **Voice HUD:** `http://localhost:5173/dhiyami`
-- **Chat:** `http://localhost:5173/`
-- **Operations Center:** `http://localhost:5173/ops`
-- **Unified Studio:** `http://localhost:5173/unified`
-- **Gestures:** `http://localhost:5173/gestures`
-- **Biometric Auth:** `http://localhost:5173/auth`
-- **Agents:** `http://localhost:5173/agents`
+
+| Page | URL |
+|---|---|
+| **Chat** | `http://localhost:5173/` |
+| **Voice HUD** | `http://localhost:5173/dhiyami` |
+| **Operations Center** | `http://localhost:5173/ops` |
+| **Unified Studio** | `http://localhost:5173/unified` |
+| **Gestures** | `http://localhost:5173/gestures` |
+| **Biometric Auth** | `http://localhost:5173/auth` |
+| **Agents** | `http://localhost:5173/agents` |
+| **Settings** | `http://localhost:5173/settings` |
 
 ### Option 3 — Desktop app from source
 
@@ -248,10 +335,11 @@ Dhiyami stores runtime state under a single root, `~/.dhiyami/` by default:
 
 | Path | Purpose |
 |---|---|
-| `~/.dhiyami/config.toml` | Engine, model, agent, memory, learning, channel, and security configuration |
+| `~/.dhiyami/config.toml` | Engine, model, agent, memory, learning, channel and security configuration |
 | `~/.dhiyami/cloud-keys.env` | Optional provider API keys; keep permissions at `0600` and never commit |
 | `~/.dhiyami/ops_state.json`, `ops_memory.json`, `ops_prefs.json`, `ops_reminders.json` | Ops studio state |
-| `~/.dhiyami/config.toml` + SQLite stores | Traces, telemetry, memory, audit logs, sessions |
+| `~/.dhiyami/phone.key`, `dhiyami_history.jsonl` | Phone pairing key and shared chat history |
+| SQLite stores under `~/.dhiyami/` | Traces, telemetry, memory, audit logs, sessions |
 | `Assistant/data/aura.db` | Companion Assistant local SQLite database |
 
 Common environment overrides:
@@ -274,15 +362,16 @@ See [docs/getting-started/configuration.md](docs/getting-started/configuration.m
 
 - **Loopback by default:** Servers bind `127.0.0.1` unless explicitly configured otherwise; non-loopback binds require an API key.
 - **Request guards:** State-changing endpoints enforce Host/Origin/Content-Type checks and CORS allowlists.
+- **Phone & device linking:** Off-PC requests are refused unless they present the local pairing key — including requests relayed by `tailscale serve`.
 - **Secret protection:** PII/secret redaction before cloud calls, encrypted vault support, local credential files excluded by `.gitignore`.
-- **SSRF & subprocess safety:** Dedicated SSRF validation, list-argument subprocess execution, and sandbox helpers.
+- **SSRF & subprocess safety:** Dedicated SSRF validation, list-argument subprocess execution and sandbox helpers.
 - **Audit trail:** Local SQLite audit logs and hash-chained security events for privileged operations.
 - **Opt-in biometrics:** Voice/face gating is available but defaults to `authMode = "off"` until explicitly enabled.
 - **Opt-in cloud and analytics:** Analytics is disabled/opt-in; cloud providers and connectors require explicit configuration.
 
-Read [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md) for the current assessment, residual risks, and key-rotation checklist.
+Read [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md) for the current assessment, residual risks and key-rotation checklist.
 
-> **Never commit** provider keys, `cloud-keys.env`, `.env.local`, local `.claude` settings, or biometric profiles. Rotate any credential that has ever been stored in repository-adjacent local files.
+> **Never commit** provider keys, `cloud-keys.env`, `.env.local`, local `.claude` settings or biometric profiles. Rotate any credential that has ever been stored in repository-adjacent local files.
 
 ---
 
@@ -299,12 +388,13 @@ Dhiyami/
 ├── configs/              Starter TOML configuration presets
 ├── docs/                 MkDocs documentation source
 ├── examples/             Example configs and usage snippets
-├── tests/                Python unit, integration, security, sandbox, CLI, and eval tests
-├── assets/               README banners, logos, demo media
+├── tests/                Python unit, integration, security, sandbox, CLI and eval tests
+├── assets/               README banners, logos, demo media and donation QR codes
 ├── pyproject.toml        Python package metadata, extras, CLI entrypoints
 ├── TECH_STACK.md         Detailed technology and dependency reference
 ├── CHANGELOG.md          Version history and notable changes
 ├── SECURITY-ASSESSMENT.md
+├── render.yaml           Render Blueprint for the API server
 ├── NOTICE                Upstream attribution
 └── LICENSE               Apache License 2.0
 ```
@@ -333,7 +423,7 @@ npx tsc --noEmit
 npm run build
 ```
 
-Full development checks (needs `uv`, Rust, and dev dependencies):
+Full development checks (needs `uv`, Rust and dev dependencies):
 
 ```bash
 make setup
@@ -360,7 +450,8 @@ The full Python suite contains 693 test files and includes optional live/cloud/G
 | Agents & tools | [docs/user-guide/agents.md](docs/user-guide/agents.md) · [docs/user-guide/tools.md](docs/user-guide/tools.md) |
 | Channels & connectors | [docs/user-guide/channels-and-connectors.md](docs/user-guide/channels-and-connectors.md) |
 | Security | [docs/user-guide/security.md](docs/user-guide/security.md) |
-| Deployment | [docs/deployment/docker.md](docs/deployment/docker.md) · [docs/deployment/api-server.md](docs/deployment/api-server.md) |
+| Deployment | [docs/deployment/docker.md](docs/deployment/docker.md) · [docs/deployment/api-server.md](docs/deployment/api-server.md) · [docs/deployment/render.md](docs/deployment/render.md) |
+| Downloads | [docs/downloads.md](docs/downloads.md) |
 | Development | [docs/development/contributing.md](docs/development/contributing.md) |
 | Detailed tech stack | [TECH_STACK.md](TECH_STACK.md) |
 | Companion Assistant docs | [Assistant/ARCHITECTURE.md](Assistant/ARCHITECTURE.md) · [Assistant/TECH_STACK.md](Assistant/TECH_STACK.md) |
@@ -372,9 +463,32 @@ The full Python suite contains 693 test files and includes optional live/cloud/G
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
 
 - Keep changes local-first and loopback-safe by default.
-- Add tests for new engines, tools, channels, API routes, and security controls.
-- Do not commit secrets, local databases, personal paths, or generated build output.
+- Add tests for new engines, tools, channels, API routes and security controls.
+- Do not commit secrets, local databases, personal paths or generated build output.
 - Preserve attribution in `NOTICE` and `LICENSE` for upstream and third-party assets.
+
+---
+
+## Support Dhiyami
+
+Dhiyami is an independent, open-source project. If it is useful to you and you would like to support development, you can donate via UPI or USDT (ERC-20).
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/donate-upi.png" alt="Donate via UPI" width="220" />
+      <br />
+      <b>UPI</b>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/donate-usdt-erc20.png" alt="Donate via USDT ERC-20" width="220" />
+      <br />
+      <b>USDT (ERC-20)</b>
+    </td>
+  </tr>
+</table>
+
+Thanks for helping keep Dhiyami local-first and independent.
 
 ---
 
