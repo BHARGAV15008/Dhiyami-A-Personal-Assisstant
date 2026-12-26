@@ -194,7 +194,8 @@ Read the full model in [docs/architecture/overview.md](docs/architecture/overvie
   - **17 AI / ML Research & Engineering Agents (4 Groups) + 59+ Real AI/ML Tools (`aiml_arsenal_pack.py` + `specialist_tools.py`):** Architecture & Multimodal, Fine-Tuning/Alignment/Code LLMs, RAG/Datasets/Knowledge Graphs, and Inference/MLOps/Eval/Safety.
   - **Grouped Launch & Consolidated Markdown/JSON Reports:** Run entire specialist groups concurrently (`POST /v1/ops/agents/group-run`) and export hierarchical Domain → Subgroup → Agent evidence reports (`GET /v1/ops/agents/report/{mission_id}`).
   - **10 One-Click Parallel Swarm Missions** with domain & group filtering, team packs, and live tool testing in `/ops`.
-- **Ops & orchestration server** (`scripts/ops_dev_server.py`): local operations dashboard, custom tools, vault, automations, reminders, channels, and env-driven multi-provider failover across **Groq, NVIDIA NIM, EkoAham, Ollama Cloud, Gemini, OpenAI, OpenRouter, and Anthropic**.
+- **Ops & orchestration server** (`scripts/ops_dev_server.py` + `scripts/system_operator_helper.py`): local operations dashboard, custom tools, vault, automations, reminders, channels, and env-driven multi-provider failover across **Groq, NVIDIA NIM, EkoAham, Ollama Cloud, Gemini, OpenAI, OpenRouter, and Anthropic**.
+- **Full OS Operator & Autonomous Tool-Calling Loop (`system_operator_helper.py`, 19 `SYSTEM_TOOLS`):** Chat (`/v1/chat/completions`) and Voice HUD (`/v1/dhiyami/reply/stream`) execute real system tasks directly on your machine—open-port & connection scans (`ss -tulnp`, `net_monitor`, `nmap`), network/Wi-Fi diagnostics, CPU/RAM/disk/battery/thermals telemetry, process & `systemd` service control, terminal command execution (`run_shell`) with catastrophic blocklist & confirmation gates, file search/read/write/manage, GUI app/window/input/clipboard/notification control, cyber audits, and swarm dispatch—with live host-OS context injection and HUD tool progress events (`GET /v1/ops/system-tools`, `POST /v1/ops/system-tools/run`).
 - **Production Reliability, Caching & Scale (`prod_runtime.py` + `deploy/prod/`):**
   - **Performance:** Optional Redis 7 cache (`REDIS_URL`) with LRU+TTL fallback, `250ms` search debouncing, 25-row API/UI pagination, SQLite WAL connection pool + composite indexes (eliminating N+1 queries), Brotli (`br`) & Gzip response compression, `ETag`/`304` CDN caching headers, Vite code splitting, WebP screenshots (`27K–96K`), and skeleton loaders / optimistic Undo toasts.
   - **Security & Auth:** Argon2id/scrypt password hashing, RBAC (`admin`/`operator`/`analyst`/`viewer`), Row-Level Security (`rls_items` tenant scoping), sliding-window rate limiting (`429`), `HttpOnly; Secure; SameSite=Strict` cookies, RFC 6238 TOTP two-factor auth, and HMAC-SHA256 webhook verification.
@@ -282,7 +283,7 @@ For the detailed architectural model, see [docs/architecture/overview.md](docs/a
 | **Learning & telemetry** | Trace store, telemetry aggregator, heuristic/learned routing, SFT/GRPO, DSPy, GEPA, ACE |
 | **Assistant app** | Next.js 16, React 19, TypeScript 5.7, Tailwind CSS 4, Electron 45, Electron Forge, OpenTelemetry, Sentry |
 | **Ops & Production SRE** | `prod_runtime.py`, Redis 7 (+ LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA, RBAC/RLS, Circuit Breakers, W3C `traceparent`, P95 telemetry |
-| **Swarm & Tools** | 50 grouped agents (11 groups), 123+ Cybersecurity tools (`cyber_arsenal_pack.py`), 59+ AI/ML tools (`aiml_arsenal_pack.py`), grouped Markdown/JSON reports |
+| **Swarm & Tools** | 50 grouped agents (11 groups), 19 live OS Operator `SYSTEM_TOOLS` (`system_operator_helper.py` + streaming tool loop), 123+ Cybersecurity tools (`cyber_arsenal_pack.py`), 59+ AI/ML tools (`aiml_arsenal_pack.py`), grouped Markdown/JSON reports |
 | **Deployment** | Docker, HA Compose (`deploy/prod/` Nginx LB + Redis + 3 replicas + rollback), Render, systemd, launchd, Windows scripts |
 | **Testing** | Vitest, Python `unittest`/`pytest`, compileall, TypeScript, shell syntax checks |
 
@@ -481,12 +482,13 @@ Fast checks that work without optional cloud/live dependencies:
 # Python syntax + targeted tests
 python3 -m compileall -q src tests scripts examples
 python3 -m unittest tests.test_Urvashi_ops
-python3 scripts/test_dhiyami_backend.py -v   # 18 integration tests (161 new tools, 50 agents, prod SRE suite)
+python3 -W default scripts/test_dhiyami_backend.py -v   # 20 integration tests (OS operator, 161 tools, 50 agents, prod SRE suite)
 
-# Frontend build + Vitest (35 files / 168 tests)
+# Typecheck + Frontend Vitest + Production build (35 files / 168 tests)
 cd frontend
-npm run build
+npx tsc --noEmit
 npm test -- --run
+npm run build
 
 # Assistant tests + typecheck + production build (10 files / 32 tests)
 cd ../Assistant

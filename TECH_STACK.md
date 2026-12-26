@@ -18,7 +18,7 @@ For the high-level product overview, see [README.md](README.md). For the five-pr
 | Frontend | React 19, TypeScript, Vite 8 | `frontend/package.json` | Browser HUD, chat, ops dashboard, studio, gestures, auth |
 | Desktop shell | Tauri 2 + Rust | `frontend/src-tauri/Cargo.toml` | Native desktop app, tray, shortcuts, updater, OS keyring |
 | Companion app | Next.js 16, React 19, TypeScript 5.7, Electron 45 | `Assistant/package.json` | AURA Assistant web/desktop companion |
-| Local operations backend | Python stdlib HTTP server + `prod_runtime` | `scripts/ops_dev_server.py` | Ops Center, Swarm, security studio, biometric/voice/gesture APIs, telemetry |
+| Local operations backend | Python stdlib HTTP server + `prod_runtime` + `system_operator_helper` | `scripts/ops_dev_server.py`, `scripts/system_operator_helper.py` | Ops Center, OS Operator (`19` `SYSTEM_TOOLS`), streaming tool loop, Swarm, security studio, biometric/voice/gesture APIs, telemetry |
 | Production runtime & cache | Redis 7 (+ in-memory LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA | `src/dhiyami/server/prod_runtime.py` | Caching, pooling, RBAC/RLS, circuit breakers, queues, backups, P95 tracing |
 | Swarm & specialized tools | 50 grouped agents (11 groups), 123 Cyber tools, 59 AI/ML tools | `multi_agent.py`, `cyber_arsenal_pack.py`, `aiml_arsenal_pack.py` | Parallel agent orchestration, real security/ML execution, grouped reports |
 | Primary datastore | SQLite (WAL + connection pool + indexes), JSON/TOML configs | `prod_runtime.py`, `dhiyami_safety.py`, `rusqlite` | Local config, memory, traces, telemetry, audit, jobs, backups, RLS state |
@@ -290,7 +290,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 - **Fonts/assets:** Geist variable font, MediaPipe models under `public/mediapipe/`.
 - **Analytics client:** `posthog-js` dependency with local guard/configuration controls.
 - **Tests:** Vitest 5 (35 test files, 168 tests in the current tree).
-- **Build output:** `npm run build` emits to `../src/dhiyami/server/static/` for the FastAPI server.
+- **Build output:** `npm run build` emits code-split assets (route-lazy `App` + `DhiyamiPage`, `7.38 kB` entry chunk) to `../src/dhiyami/server/static/` for the FastAPI server with zero Vite/Rollup warnings.
 
 ### Tauri desktop (`frontend/src-tauri/`)
 
@@ -308,9 +308,10 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 
 ## 10. Ops, Security & Automation Layer
 
-### Local ops server & production runtime (`scripts/ops_dev_server.py`, `src/dhiyami/server/prod_runtime.py`)
+### Local ops server, OS Operator & production runtime (`scripts/ops_dev_server.py`, `scripts/system_operator_helper.py`, `src/dhiyami/server/prod_runtime.py`)
 
-- **Role:** Local Operations Center API, 50-agent grouped swarm (`multi_agent.py` + `security_aiml_catalog.py`), 123+ Cybersecurity & 59+ AI/ML specialized tools (`cyber_arsenal_pack.py`, `aiml_arsenal_pack.py`, `cyber_defense_tools.py`, `specialist_tools.py`), grouped Markdown/JSON report generator, voice/biometric endpoints, and 36-gesture OS controls.
+- **Role:** Local Operations Center API, full OS Operator (`19` `SYSTEM_TOOLS` exposed to chat `/v1/chat/completions` & voice `/v1/dhiyami/reply/stream` via multi-turn OpenAI-compatible `_stream_or_tool_loop`, plus `/v1/ops/system-tools`), 50-agent grouped swarm (`multi_agent.py` + `security_aiml_catalog.py`), 123+ Cybersecurity & 59+ AI/ML specialized tools (`cyber_arsenal_pack.py`, `aiml_arsenal_pack.py`, `cyber_defense_tools.py`, `specialist_tools.py`), grouped Markdown/JSON report generator, voice/biometric endpoints, and 36-gesture OS controls.
+- **OS Operator & Safety Gates:** Live host-OS context injection (`get_host_environment_summary`), local port & socket scanning (`ss -tulnp`, `net_monitor`, `nmap`), network/Wi-Fi, CPU/RAM/disk/battery/thermals, `systemd` services, process signals, controlled shell execution (`run_shell`) with catastrophic blocklist + yes/cancel confirmation holds, file ops, Wayland/Sway app/window/input/clipboard/notification control, cyber audits, and zero-leak SQLite (`SQLitePool.close_all()`, explicit `con.close()`) & `HTTPError.close()` resource cleanup.
 - **Caching & performance:** Optional Redis (`REDIS_URL`) with thread-safe in-memory LRU+TTL cache, bounded SQLite LIFO connection pool (`WAL`, `busy_timeout=5000`, indexed tables, anti-N+1 batch queries), `br`/`gzip` HTTP compression + `Vary: Accept-Encoding`, `ETag` (`304 Not Modified`), and paginated `/v1/ops/tools` + `/v1/ops/vault`.
 - **Security hardening:** Argon2id/scrypt password hashing (`hash_password`), RBAC (`admin`/`operator`/`analyst`/`viewer`), Row-Level Security (`rls_items` isolated by `owner_id`), sliding-window `RateLimiter` (`429`), `HttpOnly; Secure; SameSite=Strict` cookies, RFC 6238 TOTP 2FA (`/v1/auth/2fa/*`), HMAC-SHA256 webhook verification (`/v1/webhooks/verify-signature`), loopback default, Origin/Host/Content-Type guards, and 16 MiB request cap.
 - **Scale & observability:** Per-provider `CircuitBreakerRegistry`, `Idempotency-Key` deduplication (`X-Idempotent-Replay`), SQLite-backed `BackgroundJobQueue` (`/v1/ops/jobs`), automated SHA-256 verified `.db.gz` backups (`/v1/ops/backups/create`), W3C `traceparent` distributed tracing, rolling **P50/P95/P99 latency**, structured JSON logs, error tracker, `/v1/health/live` & `/v1/health/ready`, and runtime feature flags (`/v1/ops/feature-flags`).
@@ -393,7 +394,7 @@ Treat those items as the documented product blueprint unless the corresponding a
 | Area | Tooling | Example |
 |---|---|---|
 | Python syntax | `compileall` | `python3 -m compileall -q src tests scripts examples` |
-| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 scripts/test_dhiyami_backend.py -v` (`18` integration tests), `python3 -m unittest tests.test_Urvashi_ops`, `make test` |
+| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 -W default scripts/test_dhiyami_backend.py -v` (`20` integration tests), `python3 -m unittest tests.test_Urvashi_ops`, `make test` |
 | Python lint/format | Ruff | `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/` |
 | Frontend build | TypeScript + Vite | `cd frontend && npm run build` |
 | Frontend tests | Vitest | `cd frontend && npm test -- --run` |
