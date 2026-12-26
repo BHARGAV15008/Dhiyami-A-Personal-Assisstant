@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["SECURITY_HEADERS", "create_security_middleware"]
+__all__ = ["SECURITY_HEADERS", "SENTINEL_CSP", "create_security_middleware"]
+
+# CSP for the same-origin Sentinel humanoid HUD iframe (/sentinel/index.html).
+# It is sandboxed (allow-scripts only) and imports Three.js from jsDelivr, so
+# the parent page is allowed to frame it while global routes keep XFO DENY.
+SENTINEL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self' blob:; "
+    "frame-ancestors 'self'"
+)
 
 
 def create_security_middleware() -> Any:
@@ -14,7 +26,7 @@ def create_security_middleware() -> Any:
 
     Headers added:
     - X-Content-Type-Options: nosniff
-    - X-Frame-Options: DENY
+    - X-Frame-Options: DENY (SAMEORIGIN for the /sentinel/ HUD iframe)
     - X-XSS-Protection: 1; mode=block
     - Strict-Transport-Security: max-age=31536000; includeSubDomains
     - Referrer-Policy: strict-origin-when-cross-origin
@@ -56,6 +68,12 @@ def create_security_middleware() -> Any:
                 "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
                 "media-src 'self' blob:"
             )
+            if request.url.path.startswith("/sentinel/"):
+                # The HUD's humanoid look is a same-origin sandboxed iframe.
+                # XFO DENY and the strict CSP above blocked it (blank HUD when
+                # Humanoid was selected), so only this path is frameable.
+                response.headers["X-Frame-Options"] = "SAMEORIGIN"
+                response.headers["Content-Security-Policy"] = SENTINEL_CSP
             return response
 
     return SecurityHeadersMiddleware
