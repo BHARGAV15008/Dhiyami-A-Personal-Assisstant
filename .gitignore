@@ -35,6 +35,13 @@ env/
 .coverage.*
 coverage.xml
 htmlcov/
+.vitest-cache/
+.playwright-mcp/
+
+# Editor / patch backups
+*.orig
+*.bak
+*.tmp
 
 # uv
 # Note: uv.lock is intentionally tracked — it pins all transitive deps for reproducibility.
