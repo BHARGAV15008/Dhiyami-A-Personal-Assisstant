@@ -15,6 +15,7 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent } from './api';
+import { track } from './analytics';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -333,9 +334,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (existing && existing.messages.length >= overlay.messages.length) return;
         // Track first use of overlay for this conversation
         if (!existing) {
-          import('../lib/analytics').then(({ track }) => {
-            track('feature_used', { feature_name: 'overlay' });
-          });
+          track('feature_used', { feature_name: 'overlay' });
         }
         store.conversations[overlay.id] = {
           id: overlay.id,

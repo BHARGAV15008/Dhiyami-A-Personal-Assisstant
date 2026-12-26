@@ -1,15 +1,16 @@
 // Must stay the first import: fills in crypto.randomUUID before any module uses it.
 import './lib/polyfills';
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import App from './App';
-import { DhiyamiPage } from './pages/DhiyamiPage';
 import { initApiBase } from './lib/api';
 import { onPhone } from './lib/phone';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
+
+const App = lazy(() => import('./App'));
+const DhiyamiPage = lazy(() => import('./pages/DhiyamiPage').then((m) => ({ default: m.DhiyamiPage })));
 
 function applyTheme() {
   try {
@@ -38,8 +39,16 @@ initApiBase().finally(() => {
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          {/* The Android app is the dhiyami HUD only: no desktop setup, dashboard or updater. */}
-          {onPhone() ? <DhiyamiPage /> : <App />}
+          <Suspense
+            fallback={
+              <div className="flex h-screen w-screen items-center justify-center bg-[#060911] text-slate-300 text-sm">
+                <span className="animate-pulse tracking-wide">Loading Dhiyami…</span>
+              </div>
+            }
+          >
+            {/* The Android app is the dhiyami HUD only: no desktop setup, dashboard or updater. */}
+            {onPhone() ? <DhiyamiPage /> : <App />}
+          </Suspense>
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,
