@@ -17,7 +17,7 @@
 
 <img src="assets/dhiyami-banner.png" alt="Dhiyami banner" width="100%" />
 
-**[Quick Start](#quick-start)** · **[Features](#features)** · **[Architecture](#architecture)** · **[Tech Stack](TECH_STACK.md)** · **[Documentation](#documentation)** · **[Support](#support-dhiyami)**
+**[Quick Start](#quick-start)** · **[Features](#features)** · **[Architecture](#architecture)** · **[Tech Stack](TECH_STACK.md)** · **[Documentation](#documentation)**
 
 </div>
 
@@ -38,7 +38,6 @@
 - [Verification & Testing](#verification--testing)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
-- [Support Dhiyami](#support-dhiyami)
 - [License & Attribution](#license--attribution)
 
 ---
@@ -64,24 +63,81 @@ It runs on your hardware by default. Cloud providers, connectors, analytics, and
 
 <div align="center">
 
-<img src="assets/dhiyami_demo_reel.webp" alt="Dhiyami demo reel" width="100%" />
+<img src="assets/dhiyami_demo_reel.webp" alt="Dhiyami Platform Walkthrough Reel" width="100%" />
+
+**[Watch Narrated Commands, Voice & Live Tasks Demo (MP4 w/ Audio)](assets/videos/dhiyami-voice-commands-demo.mp4)** · **[Watch Full Platform Tour (MP4 w/ Audio)](assets/videos/dhiyami-platform-tour.mp4)** · **[Watch Voice HUD & Cloning Demo (MP4 w/ Audio)](assets/videos/dhiyami-hud-voice-tour.mp4)**
 
 </div>
 
-### Voice HUD & Pilot Demos
+### Live Interface & Feature Walkthroughs
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/dhiyami-demo.gif" alt="Dhiyami voice HUD demo" width="100%" />
+      <img src="assets/dhiyami-demo.gif" alt="Dhiyami Voice HUD & Voice Cloning Demo" width="100%" />
       <br />
-      <b>Voice HUD</b> — wake word, streaming voice and the reactive neural orb
+      <b>Voice HUD &amp; Voice Studio</b> — WebGL2 neural orb, HD Lady/Girl/Man voices, Internet Voice IDs &amp; Voice Demo Cloning (<a href="assets/videos/dhiyami-hud-voice-tour.mp4">MP4</a>)
     </td>
     <td width="50%" align="center">
-      <img src="assets/pilot-demo.gif" alt="Dhiyami pilot demo" width="100%" />
+      <img src="assets/pilot-demo.gif" alt="Dhiyami Pilot Demo" width="100%" />
       <br />
-      <b>Pilot</b> — natural-language control of apps, windows and workflows
+      <b>Desktop Pilot</b> — natural-language control of apps, windows, browser tabs and OS workflows
     </td>
+  </tr>
+</table>
+
+### Latest Screenshots
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/dhiyami-hud.png" alt="Dhiyami Voice HUD" width="100%" />
+      <br /><b>Voice HUD</b> — Dark neural orb, system telemetry &amp; hands-free control
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/voice-studio-internet.png" alt="Voice Studio Internet Voice IDs" width="100%" />
+      <br /><b>Internet Voice IDs</b> — Edge Multilingual HD, ElevenLabs, Cartesia &amp; OpenAI
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/voice-studio-clone.png" alt="Voice Demo Cloning Studio" width="100%" />
+      <br /><b>Voice Cloning</b> — Record mic demo or upload audio to copy/clone voice
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/ops-swarm-report.png" alt="Grouped Multi-Agent Execution Report" width="100%" />
+      <br /><b>Grouped Execution Report</b> — Hierarchical Cyber &amp; AI/ML domain report &amp; MD export
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/ops-swarm-agents.png" alt="50-Agent Cyber & AI/ML Swarm" width="100%" />
+      <br /><b>50-Agent Swarm</b> — 30 Cyber &amp; Hacking + 17 AI/ML + 3 Core Agents (11 Groups)
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/ops-center.png" alt="Operations Command Center & 3D System Graph" width="100%" />
+      <br /><b>Operations Center</b> — 188+ Tools, Multi-Provider Brain &amp; 3D System Universe
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/unified-studio.png" alt="Unified Startup & Security Studio" width="100%" />
+      <br /><b>Unified Studio</b> — Startup AI/ML Arena, Pentest, Bug Bounty &amp; Audit Chain
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/chat-studio-dark.png" alt="Chat Studio Dark Mode" width="100%" />
+      <br /><b>Chat Studio (Dark Mode)</b> — Token telemetry &amp; one-click Hands-Free launcher
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/gestures-studio.png" alt="Hand Gesture Studio" width="100%" />
+      <br /><b>Hand Gesture Studio</b> — 36 single/two-hand MediaPipe OS &amp; Air Mouse actions
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center">
+      <img src="assets/screenshots/biometric-auth.png" alt="Biometric Voice & Face Auth Gate" width="100%" />
+      <br /><b>Biometric Auth Gate</b> — 478-pt 3D Face Mesh &amp; 34-D Voiceprint verification
+    </td>
+    <td width="33%" align="center"></td>
+    <td width="33%" align="center"></td>
   </tr>
 </table>
 
@@ -124,19 +180,28 @@ Read the full model in [docs/architecture/overview.md](docs/architecture/overvie
 - **Python SDK:** High-level `dhiyami` class with `ask()`, `ask_full()`, memory handles, agents and lifecycle management.
 - **Rust workspace:** 17 crates with a PyO3/maturin extension (`dhiyami_rust`) for native memory, workflow, security, scheduling and telemetry primitives.
 
-### Voice HUD, Desktop & OS Automation
-- **Dhiyami Voice HUD:** Wake word, streaming voice interaction, voice profiles, **Vision mode** (webcam frame Q&A with MediaPipe tracking), a live WebGL2 **neural orb** that reacts to thought, speech, tool calls and errors, plus **shared phone ↔ PC chat history**.
-- **Tauri 2 desktop app:** Tray integration, global shortcuts, autostart, updater, notifications and native OS bridges.
-- **PC control & automation:** App launching, window/process management, screenshots, OCR/digitalisation, clipboard/workflow helpers and natural-language OS commands.
-- **Hand gesture control:** MediaPipe hand tracking with Wayland/Sway gesture actions, Air Mouse and configurable gesture-to-OS mappings.
-- **Biometric gate:** Optional local 34-D voiceprint and 40-D face authorization policy — **off by default**.
+### Voice HUD, Desktop & Mobile Automation
+- **Dhiyami Voice HUD & Hands-Free Control:** Wake word, `/dhiyami?handsfree=1` auto-mic launch, token-streamed LLM replies, ADHD/Focus concise toggle, **Vision mode** (webcam frame Q&A), WebGL2 **neural orb**, and **automatic any-language behavior adaptation** (seamlessly adopts requested roles in English, Hindi, Hinglish, Marathi, Gujarati, Spanish, etc.).
+- **Natural Human Neural Voices & Voice Cloning:** Parallel 3-worker warm IPv4 neural TTS pool with **Lady**, **Girl**, and **Man** voices (`AvaMultilingualNeural`, `EmmaMultilingualNeural`, `NeerjaExpressiveNeural`, `AndrewMultilingualNeural`, Hindi `Swara`/`Madhur`), live **Internet Voice ID** browser/activator (Edge, ElevenLabs, Cartesia, OpenAI TTS HD), and **Voice Demo Copying / Cloning** from mic recordings or uploaded audio files (`F0`/timbre acoustic twin or cloud clone).
+- **Cross-Platform Support (Desktop + Mobile):** Tauri 2 desktop app with tray, global shortcuts & OS bridges (`frontend/src-tauri/`), plus Android mobile build scaffolding (`android/`) with Tailscale PC-sync & standalone cloud/Gemma fallback.
+- **Dark Mode & Responsive Studio:** Default high-contrast Dark Mode theme (`light`/`dark`/`system` toggle), lazy-loaded routes (`React.lazy`), and response caching.
+- **Hand gesture control:** 36 MediaPipe single-hand & both-hand gestures (pinch zoom targeting inner canvases, fist grab-and-drop, Air Mouse cursor, tab/window/workspace cycling).
+- **Biometric gate:** Optional local 34-D voiceprint and 478-point 3D face authorization policy — **off by default**.
 
-### Security, Research & Operations Studio
-- **Ops & orchestration server** (`scripts/ops_dev_server.py`): local operations dashboard, multi-agent swarm, custom tools, vault, automations, reminders, channels and approvals.
-- **Startup Lab:** PII/secret redaction gateway, multi-model evaluation arena, token/cost telemetry and budget guards.
-- **Authorized pentest & bug-bounty workbench:** ROE scope guard, passive recon, optional `nmap`, CVSS 3.1 reporting, OWASP/LLM red-team suites and hash-chained audit logs.
+### Security, AI/ML Swarm & Operations Studio
+- **50-Agent Grouped Swarm Orchestrator (`multi_agent.py` + `security_aiml_catalog.py`) with 188+ Real Tools:**
+  - **30 Authorized Cybersecurity & Ethical Hacking Agents (6 Groups) + 123+ Real Cyber Tools (`cyber_arsenal_pack.py` + `cyber_defense_tools.py`):** Recon & Attack Surface, Web/API/Mobile AppSec, Cloud/K8s/Network Hardening, Code/Secrets/Supply Chain, Crypto/Tokens/CVE/Triage, and SOC/DFIR/AI Red-Team/Compliance.
+  - **17 AI / ML Research & Engineering Agents (4 Groups) + 59+ Real AI/ML Tools (`aiml_arsenal_pack.py` + `specialist_tools.py`):** Architecture & Multimodal, Fine-Tuning/Alignment/Code LLMs, RAG/Datasets/Knowledge Graphs, and Inference/MLOps/Eval/Safety.
+  - **Grouped Launch & Consolidated Markdown/JSON Reports:** Run entire specialist groups concurrently (`POST /v1/ops/agents/group-run`) and export hierarchical Domain → Subgroup → Agent evidence reports (`GET /v1/ops/agents/report/{mission_id}`).
+  - **10 One-Click Parallel Swarm Missions** with domain & group filtering, team packs, and live tool testing in `/ops`.
+- **Ops & orchestration server** (`scripts/ops_dev_server.py`): local operations dashboard, custom tools, vault, automations, reminders, channels, and env-driven multi-provider failover across **Groq, NVIDIA NIM, EkoAham, Ollama Cloud, Gemini, OpenAI, OpenRouter, and Anthropic**.
+- **Production Reliability, Caching & Scale (`prod_runtime.py` + `deploy/prod/`):**
+  - **Performance:** Optional Redis 7 cache (`REDIS_URL`) with LRU+TTL fallback, `250ms` search debouncing, 25-row API/UI pagination, SQLite WAL connection pool + composite indexes (eliminating N+1 queries), Brotli (`br`) & Gzip response compression, `ETag`/`304` CDN caching headers, Vite code splitting, WebP screenshots (`27K–96K`), and skeleton loaders / optimistic Undo toasts.
+  - **Security & Auth:** Argon2id/scrypt password hashing, RBAC (`admin`/`operator`/`analyst`/`viewer`), Row-Level Security (`rls_items` tenant scoping), sliding-window rate limiting (`429`), `HttpOnly; Secure; SameSite=Strict` cookies, RFC 6238 TOTP two-factor auth, and HMAC-SHA256 webhook verification.
+  - **Resilience & Observability:** Per-provider Circuit Breakers, `Idempotency-Key` deduplication, persistent Background Job Queue, SHA-256 verified `.db.gz` backups, W3C `traceparent` tracing, live **P50/P95/P99 latency** & error tracking, `/v1/health/live` & `/v1/health/ready`, 1-click Feature Flags, Nginx least-conn load balancing (`3` stateless API replicas), staging env separation, and automated rollback ([rollback.sh](deploy/prod/rollback.sh)).
+- **Startup Lab & Pentest Workbench:** PII/secret redaction gateway, multi-model evaluation arena, ROE scope guard, passive recon, optional `nmap`, CVSS 3.1 reporting, security book KB ingestion, OWASP/LLM red-team suites and hash-chained audit logs.
 - **Data protection controls:** SSRF checks, secret scanning, content redaction, subprocess sandboxing, SQLite audit trails and fail-closed container/WASM sandbox modules.
-- **Audio & speech services:** Faster-Whisper, OpenAI Whisper, Deepgram, edge-tts, Kokoro, eSpeak-NG and browser speech APIs.
+- **Audio & speech services:** Faster-Whisper, Groq Whisper-v3-Turbo, OpenAI Whisper, Deepgram, warm IPv4 Edge-TTS, ElevenLabs, Cartesia, OpenAI TTS, Kokoro, eSpeak-NG and browser speech APIs.
 - **Channels & connectors:** Telegram, Discord, Slack, WhatsApp, Gmail/email, Signal, Matrix, Mattermost, Teams, IRC, LINE, Viber, Messenger, Reddit, Mastodon, XMPP, Rocket.Chat, Zulip, Twitch, Nostr, Twilio/SMS, SendBlue and webhook connectors.
 
 ### AURA Assistant (`Assistant/`)
@@ -216,7 +281,9 @@ For the detailed architectural model, see [docs/architecture/overview.md](docs/a
 | **Memory & retrieval** | SQLite/FTS5, FAISS, ColBERTv2, BM25, Hybrid RRF, Rust memory primitives |
 | **Learning & telemetry** | Trace store, telemetry aggregator, heuristic/learned routing, SFT/GRPO, DSPy, GEPA, ACE |
 | **Assistant app** | Next.js 16, React 19, TypeScript 5.7, Tailwind CSS 4, Electron 45, Electron Forge, OpenTelemetry, Sentry |
-| **Deployment** | Docker, Docker Compose, Render, systemd, launchd, Windows service scripts |
+| **Ops & Production SRE** | `prod_runtime.py`, Redis 7 (+ LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA, RBAC/RLS, Circuit Breakers, W3C `traceparent`, P95 telemetry |
+| **Swarm & Tools** | 50 grouped agents (11 groups), 123+ Cybersecurity tools (`cyber_arsenal_pack.py`), 59+ AI/ML tools (`aiml_arsenal_pack.py`), grouped Markdown/JSON reports |
+| **Deployment** | Docker, HA Compose (`deploy/prod/` Nginx LB + Redis + 3 replicas + rollback), Render, systemd, launchd, Windows scripts |
 | **Testing** | Vitest, Python `unittest`/`pytest`, compileall, TypeScript, shell syntax checks |
 
 Full layer-by-layer details, versions, optional dependencies and deployment notes: **[TECH_STACK.md](TECH_STACK.md)**.
@@ -352,7 +419,12 @@ Common environment overrides:
 | `DHIYAMI_MODEL` | Override default model |
 | `DHIYAMI_VITE_PROXY_TARGET` | Frontend dev proxy target (default `http://127.0.0.1:8000`) |
 | `DHIYAMI_NO_UPDATE_CHECK` | Disable CLI update check |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` | Optional cloud inference credentials |
+| `DHIYAMI_CONFIG_DIR` / `DHIYAMI_KEYS_PATH` | Relocate state dir and secret env file (`cloud-keys.env`, `0600`) |
+| `DHIYAMI_PROVIDER_ORDER` | Custom failover priority (e.g. `groq,nvidia,ekoaham,ollama`) |
+| `EKOAHAM_BASE_URL` / `EKOAHAM_API_KEY` | Custom OpenAI-compatible EkoAham endpoint & models |
+| `OLLAMA_BASE_URL` / `OLLAMA_API_KEY` | Ollama Cloud (`https://ollama.com/v1`) or local Ollama models |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` | Optional cloud inference credentials (see `.env.example`) |
+| `ELEVENLABS_API_KEY`, `CARTESIA_API_KEY`, `EDGE_TTS_PYTHON` | Optional Internet Voice ID & Cloud Voice Cloning settings |
 
 See [docs/getting-started/configuration.md](docs/getting-started/configuration.md) for the full reference.
 
@@ -384,12 +456,12 @@ Dhiyami/
 ├── rust/                 17-crate Rust workspace, PyO3 extension, memory/Rust primitives
 ├── Assistant/            Next.js + Electron AURA companion app and its API routes
 ├── scripts/              Quickstart, installer, ops server, helper scripts, tests
-├── deploy/               Dockerfiles, Compose stacks, systemd, launchd, Windows service scripts
+├── deploy/               Dockerfiles, Compose stacks, prod Nginx LB + Redis HA, staging, rollback, systemd, launchd, Windows
 ├── configs/              Starter TOML configuration presets
 ├── docs/                 MkDocs documentation source
 ├── examples/             Example configs and usage snippets
 ├── tests/                Python unit, integration, security, sandbox, CLI and eval tests
-├── assets/               README banners, logos, demo media and donation QR codes
+├── assets/               README banners, logos, screenshots, videos and demo media
 ├── pyproject.toml        Python package metadata, extras, CLI entrypoints
 ├── TECH_STACK.md         Detailed technology and dependency reference
 ├── CHANGELOG.md          Version history and notable changes
@@ -408,8 +480,8 @@ Fast checks that work without optional cloud/live dependencies:
 ```bash
 # Python syntax + targeted tests
 python3 -m compileall -q src tests scripts examples
-python3 -m unittest tests.test_jarvis_ops
-python3 scripts/test_dhiyami_backend.py
+python3 -m unittest tests.test_Urvashi_ops
+python3 scripts/test_dhiyami_backend.py -v   # 18 integration tests (161 new tools, 50 agents, prod SRE suite)
 
 # Frontend build + Vitest (35 files / 168 tests)
 cd frontend
@@ -466,29 +538,6 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_
 - Add tests for new engines, tools, channels, API routes and security controls.
 - Do not commit secrets, local databases, personal paths or generated build output.
 - Preserve attribution in `NOTICE` and `LICENSE` for upstream and third-party assets.
-
----
-
-## Support Dhiyami
-
-Dhiyami is an independent, open-source project. If it is useful to you and you would like to support development, you can donate via UPI or USDT (ERC-20).
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/donate-upi.png" alt="Donate via UPI" width="220" />
-      <br />
-      <b>UPI</b>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/donate-usdt-erc20.png" alt="Donate via USDT ERC-20" width="220" />
-      <br />
-      <b>USDT (ERC-20)</b>
-    </td>
-  </tr>
-</table>
-
-Thanks for helping keep Dhiyami local-first and independent.
 
 ---
 

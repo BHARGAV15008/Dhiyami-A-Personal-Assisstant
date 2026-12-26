@@ -18,10 +18,12 @@ For the high-level product overview, see [README.md](README.md). For the five-pr
 | Frontend | React 19, TypeScript, Vite 8 | `frontend/package.json` | Browser HUD, chat, ops dashboard, studio, gestures, auth |
 | Desktop shell | Tauri 2 + Rust | `frontend/src-tauri/Cargo.toml` | Native desktop app, tray, shortcuts, updater, OS keyring |
 | Companion app | Next.js 16, React 19, TypeScript 5.7, Electron 45 | `Assistant/package.json` | AURA Assistant web/desktop companion |
-| Local operations backend | Python standard library HTTP server | `scripts/ops_dev_server.py` | Ops Center, security studio, biometric/voice/gesture APIs |
-| Primary datastore | SQLite, JSON/TOML files | Python stdlib / `rusqlite` | Local config, memory, traces, telemetry, audit, ops state |
-| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend, Assistant, Python, and syntax validation |
-| Deployment | Docker, Compose, Render, systemd, launchd, Windows scripts | `deploy/`, `render.yaml` | Local and server deployment options |
+| Local operations backend | Python stdlib HTTP server + `prod_runtime` | `scripts/ops_dev_server.py` | Ops Center, Swarm, security studio, biometric/voice/gesture APIs, telemetry |
+| Production runtime & cache | Redis 7 (+ in-memory LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA | `src/dhiyami/server/prod_runtime.py` | Caching, pooling, RBAC/RLS, circuit breakers, queues, backups, P95 tracing |
+| Swarm & specialized tools | 50 grouped agents (11 groups), 123 Cyber tools, 59 AI/ML tools | `multi_agent.py`, `cyber_arsenal_pack.py`, `aiml_arsenal_pack.py` | Parallel agent orchestration, real security/ML execution, grouped reports |
+| Primary datastore | SQLite (WAL + connection pool + indexes), JSON/TOML configs | `prod_runtime.py`, `dhiyami_safety.py`, `rusqlite` | Local config, memory, traces, telemetry, audit, jobs, backups, RLS state |
+| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend (`168`), Assistant (`32`), Python backend (`18`), full test lanes |
+| Deployment & scaling | Docker, Compose HA (Nginx LB + Redis + 3 API replicas), Render, systemd, launchd, rollback | `deploy/`, `deploy/prod/`, `render.yaml` | Local, staging, horizontal scaling, CDN edge rules, health-gated rollbacks |
 
 ---
 
@@ -29,17 +31,18 @@ For the high-level product overview, see [README.md](README.md). For the five-pr
 
 ```text
 Dhiyami/
-├── src/dhiyami/          Python application package
-├── frontend/             React/Vite PWA + Tauri desktop shell
+├── src/dhiyami/          Python application package & production runtime
+├── frontend/             React/Vite PWA, Celestial Crest brand, Tauri desktop shell
+├── android/              Android mobile project & Tailwind/WebView bridge
 ├── rust/                 Rust workspace and PyO3 extension
 ├── Assistant/            AURA Next.js + Electron companion app
-├── scripts/              Quickstart, installer, ops server, helpers
-├── deploy/               Docker, Compose, systemd, launchd, Windows service
+├── scripts/              Quickstart, installer, ops server, helpers, integration tests
+├── deploy/               Docker, prod Nginx LB + Redis HA, staging, systemd, launchd, Windows
 ├── configs/              Starter TOML presets
 ├── docs/                 MkDocs documentation source
 ├── examples/             Usage examples
 ├── tests/                Python test suite
-├── assets/               Branding and demo media
+├── assets/               Dhiyami logo/banner, screenshots (.png + .webp), narrated MP4s, GIF/WebP reels
 ├── pyproject.toml        Python package and extras
 ├── README.md             Project overview and quick start
 └── TECH_STACK.md         This document
@@ -257,7 +260,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 ### Speech stack
 
 - **Speech-to-text:** Faster-Whisper, OpenAI Whisper, Deepgram (`speech`, `speech-deepgram`, `desktop` extras).
-- **Text-to-speech:** edge-tts, Kokoro, eSpeak-NG, browser Web Speech API, local voice profiles (Dhiyami and JARVIS profiles are intentionally preserved).
+- **Text-to-speech:** edge-tts, Kokoro, eSpeak-NG, browser Web Speech API, local voice profiles (Dhiyami and Urvashi profiles are intentionally preserved).
 - **Audio I/O:** `sounddevice`, `soundfile`, `av`, `onnxruntime`; Web Audio/Microphone APIs in the browser.
 - **Wake word:** openWakeWord and fuzzy speech-recognition matching for Dhiyami wake-word variants.
 - **Voice operations:** local voiceprint enrollment/verification, challenge-response flow, biometric policy enforcement, and optional voice cloning integrations documented in the Assistant docs.
@@ -277,8 +280,9 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 
 - **Framework:** React 19 + TypeScript + Vite 8.
 - **Routing:** React Router 8.
-- **Styling/UI:** Tailwind CSS 4, Base UI, class-variance-authority, clsx, tailwind-merge, Lucide icons, Sonner notifications.
-- **State/data:** Zustand, custom hooks/services.
+- **Styling/UI:** Tailwind CSS 4, Base UI, `class-variance-authority`, `clsx`, `tailwind-merge`, Lucide icons, Sonner notifications, `SkeletonCard`/`EmptyStateCard`, optimistic UI + Undo actions, inline accessible form errors, and zero-CLS sizing.
+- **Performance & search:** `React.lazy` code-split routes, `rolldownOptions` chunk groups (`react`, `markdown`, `charts`, `router`), `useDebouncedValue` search debouncing, 25-row catalog pagination, `loading="lazy"` media, and WebP screenshot assets (`assets/screenshots/*.webp`).
+- **State/data:** Zustand, custom hooks/services, and typed `ProdTelemetry` / feature-flag / backup controls (`opsApi.ts`).
 - **Visualisation:** Recharts, custom WebGL/canvas HUD, 3D system/scanner views.
 - **Content rendering:** `react-markdown`, `remark-gfm`, `remark-math`, `rehype-highlight`, `rehype-katex`, KaTeX.
 - **Animation:** `motion`.
@@ -304,12 +308,12 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 
 ## 10. Ops, Security & Automation Layer
 
-### Local ops server
+### Local ops server & production runtime (`scripts/ops_dev_server.py`, `src/dhiyami/server/prod_runtime.py`)
 
-- **Implementation:** `scripts/ops_dev_server.py`, using Python standard library `ThreadingHTTPServer` plus helper modules and selected `src/dhiyami/server` utilities.
-- **Role:** local Operations Center API, security/digitalisation studio, voice/biometric endpoints, gesture/PC control, custom tools, vault, automations, reminders, approvals, and multi-agent swarm coordination.
-- **Store:** JSON state files under `~/.dhiyami/` plus local helper state.
-- **Guards:** loopback default, optional `DHIYAMI_API_KEY`, Host/Origin/Content-Type validation, CORS allowlist, request-size cap (16 MiB), and approval hooks for destructive actions.
+- **Role:** Local Operations Center API, 50-agent grouped swarm (`multi_agent.py` + `security_aiml_catalog.py`), 123+ Cybersecurity & 59+ AI/ML specialized tools (`cyber_arsenal_pack.py`, `aiml_arsenal_pack.py`, `cyber_defense_tools.py`, `specialist_tools.py`), grouped Markdown/JSON report generator, voice/biometric endpoints, and 36-gesture OS controls.
+- **Caching & performance:** Optional Redis (`REDIS_URL`) with thread-safe in-memory LRU+TTL cache, bounded SQLite LIFO connection pool (`WAL`, `busy_timeout=5000`, indexed tables, anti-N+1 batch queries), `br`/`gzip` HTTP compression + `Vary: Accept-Encoding`, `ETag` (`304 Not Modified`), and paginated `/v1/ops/tools` + `/v1/ops/vault`.
+- **Security hardening:** Argon2id/scrypt password hashing (`hash_password`), RBAC (`admin`/`operator`/`analyst`/`viewer`), Row-Level Security (`rls_items` isolated by `owner_id`), sliding-window `RateLimiter` (`429`), `HttpOnly; Secure; SameSite=Strict` cookies, RFC 6238 TOTP 2FA (`/v1/auth/2fa/*`), HMAC-SHA256 webhook verification (`/v1/webhooks/verify-signature`), loopback default, Origin/Host/Content-Type guards, and 16 MiB request cap.
+- **Scale & observability:** Per-provider `CircuitBreakerRegistry`, `Idempotency-Key` deduplication (`X-Idempotent-Replay`), SQLite-backed `BackgroundJobQueue` (`/v1/ops/jobs`), automated SHA-256 verified `.db.gz` backups (`/v1/ops/backups/create`), W3C `traceparent` distributed tracing, rolling **P50/P95/P99 latency**, structured JSON logs, error tracker, `/v1/health/live` & `/v1/health/ready`, and runtime feature flags (`/v1/ops/feature-flags`).
 
 ### Security stack (`src/dhiyami/security/`)
 
@@ -362,13 +366,16 @@ Treat those items as the documented product blueprint unless the corresponding a
 
 ## 12. Deployment & Packaging
 
-### Containers
+### Containers & production horizontal scaling
 
 - `deploy/docker/Dockerfile` — CPU API/server image
 - `deploy/docker/Dockerfile.gpu` — NVIDIA CUDA image
 - `deploy/docker/Dockerfile.gpu.rocm` — AMD ROCm image
 - `deploy/docker/Dockerfile.sandbox` — network-disabled sandbox image; `ENTRYPOINT` runs `python -m dhiyami.sandbox.entrypoint`
 - `deploy/docker/docker-compose.yml`, `docker-compose.gpu.nvidia.yml`, `docker-compose.gpu.rocm.yml`
+- `deploy/prod/docker-compose.prod.yml` — horizontal scaling (`3` stateless `dhiyami-api` replicas + `redis:7.4-alpine` + `nginx:1.27-alpine` load balancer + health checks)
+- `deploy/prod/nginx-lb.conf` — `least_conn` upstream load balancer, Gzip/Brotli edge compression, immutable CDN cache headers (`/assets/`), rate-limit zone, and WebSocket proxy
+- `deploy/prod/staging.env.example` & `deploy/prod/rollback.sh` — staging environment separation and `/v1/health/ready`-verified automatic rollback script
 
 ### Platform deployment
 
@@ -386,7 +393,7 @@ Treat those items as the documented product blueprint unless the corresponding a
 | Area | Tooling | Example |
 |---|---|---|
 | Python syntax | `compileall` | `python3 -m compileall -q src tests scripts examples` |
-| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 scripts/test_dhiyami_backend.py`, `python3 -m unittest tests.test_jarvis_ops`, `make test` |
+| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 scripts/test_dhiyami_backend.py -v` (`18` integration tests), `python3 -m unittest tests.test_Urvashi_ops`, `make test` |
 | Python lint/format | Ruff | `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/` |
 | Frontend build | TypeScript + Vite | `cd frontend && npm run build` |
 | Frontend tests | Vitest | `cd frontend && npm test -- --run` |
