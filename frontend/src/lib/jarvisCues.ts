@@ -1,5 +1,5 @@
 /**
- * Subtle synthesized JARVIS-style HUD sound cues via Web Audio API.
+ * Subtle synthesized Urvashi-style HUD sound cues via Web Audio API.
  * Zero external audio files required; gracefully no-ops when muted or blocked.
  */
 
@@ -19,7 +19,7 @@ function getCtx(): AudioContext | null {
     }
   }
   if (_ctx.state === 'suspended') {
-    _ctx.resume().catch(() => {});
+    _ctx.resume().catch(() => { });
   }
   return _ctx;
 }

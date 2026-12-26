@@ -5,14 +5,17 @@ import {
   Bot,
   BrainCircuit,
   Code2,
+  Heart,
   LayoutDashboard,
+  Mic,
   ShieldCheck,
+  Smile,
   Sparkles,
   Volume2,
   VolumeX,
   Wrench,
 } from 'lucide-react';
-import type { AssistantModeId, VoiceProfileId } from '../lib/opsApi';
+import type { AssistantModeId, ClonedVoiceMeta, VoiceProfileId } from '../lib/opsApi';
 
 export type HudPhase = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -28,7 +31,7 @@ const MODE_OPTIONS: Array<{
   icon: typeof Bot;
   color: string;
 }> = [
-    { id: 'default', label: 'JARVIS', icon: Sparkles, color: '#3ee6ff' },
+    { id: 'default', label: 'Urvashi', icon: Sparkles, color: '#3ee6ff' },
     { id: 'coder', label: 'Coder', icon: Code2, color: '#2f9bff' },
     { id: 'aiml', label: 'AI / ML', icon: BrainCircuit, color: '#b388ff' },
     { id: 'cyber', label: 'Cyber', icon: ShieldCheck, color: '#3dffa8' },
@@ -38,7 +41,7 @@ const MODE_OPTIONS: Array<{
 /**
  * Live animated holographic waveform synchronized to assistant phase.
  */
-export function JarvisWaveform({
+export function UrvashiWaveform({
   phase,
   accent,
   level = 0,
@@ -206,22 +209,28 @@ export function ToolExecutionRibbon({
  * Compact floating strip for switching specialist mode, voice profile, sound cues,
  * and jumping straight into the Operations Command Center.
  */
-export function JarvisModeStrip({
+export function UrvashiModeStrip({
   mode,
   voiceProfile,
+  customVoiceLabel,
+  clones = [],
   soundCues,
   onModeChange,
   onVoiceChange,
   onToggleCues,
   onOpenOps,
+  onOpenVoiceStudio,
 }: {
   mode: AssistantModeId;
   voiceProfile: VoiceProfileId;
+  customVoiceLabel?: string;
+  clones?: ClonedVoiceMeta[];
   soundCues: boolean;
   onModeChange: (m: AssistantModeId) => void;
   onVoiceChange: (v: VoiceProfileId) => void;
   onToggleCues: () => void;
   onOpenOps: () => void;
+  onOpenVoiceStudio?: () => void;
 }) {
   return (
     <motion.div
@@ -264,12 +273,49 @@ export function JarvisModeStrip({
         value={voiceProfile}
         onChange={(e) => onVoiceChange(e.target.value as VoiceProfileId)}
         className="bg-transparent text-[11px] text-slate-200 px-2 py-1 rounded-full border border-white/15 outline-none cursor-pointer"
-        title="Voice synthesis profile"
+        title="Natural human voice (Lady, Girl, and Man)"
       >
-        <option value="jarvis" className="bg-slate-900">JARVIS · Male</option>
-        <option value="dhiyami" className="bg-slate-900">Dhiyami · Female</option>
-        <option value="clean" className="bg-slate-900">Clean · Natural</option>
+        <optgroup label="Pure Lady Voices" className="bg-slate-900">
+          <option value="aria" className="bg-slate-900">Aria · Lady (Girlfriend)</option>
+          <option value="kavya" className="bg-slate-900">Kavya · Indian Lady</option>
+          <option value="dhiyami" className="bg-slate-900">Dhiyami · British Lady</option>
+          <option value="clean" className="bg-slate-900">Clear · Neutral Lady</option>
+        </optgroup>
+        <optgroup label="Youthful Girl Voices" className="bg-slate-900">
+          <option value="maya" className="bg-slate-900">Maya · Girl (Best Friend)</option>
+          <option value="ana" className="bg-slate-900">Ana · Cute Girl</option>
+        </optgroup>
+        <optgroup label="Natural Man Voices" className="bg-slate-900">
+          <option value="andrew" className="bg-slate-900">Andrew · Natural Man</option>
+          <option value="arjun" className="bg-slate-900">Arjun · Indian Man</option>
+          <option value="Urvashi" className="bg-slate-900">Oliver · British Man</option>
+        </optgroup>
+        {(clones.length > 0 || voiceProfile === 'custom' || String(voiceProfile).startsWith('clone:')) && (
+          <optgroup label="Cloned &amp; Internet IDs" className="bg-slate-900">
+            {voiceProfile === 'custom' && (
+              <option value="custom" className="bg-slate-900">
+                ID: {customVoiceLabel || 'Internet Voice'}
+              </option>
+            )}
+            {clones.map((c) => (
+              <option key={c.id} value={`clone:${c.id}`} className="bg-slate-900">
+                Clone: {c.name} ({c.gender})
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
+
+      {onOpenVoiceStudio && (
+        <button
+          onClick={onOpenVoiceStudio}
+          className="flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium border border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/15 transition-colors cursor-pointer"
+          title="Use Internet Voice ID or Copy/Clone your own Voice Demo"
+        >
+          <Mic size={11} />
+          <span>Voice ID / Clone</span>
+        </button>
+      )}
 
       <button
         onClick={onToggleCues}

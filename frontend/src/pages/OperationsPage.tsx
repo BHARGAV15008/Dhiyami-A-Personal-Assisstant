@@ -9,11 +9,14 @@ import {
   CheckCircle2,
   Clock,
   Code2,
+  Copy,
   Cpu,
   Download,
   Edit3,
   ExternalLink,
+  FileText,
   KeyRound,
+  Layers,
   Network,
   Play,
   Plus,
@@ -41,13 +44,17 @@ import {
   type CustomToolTemplate,
   type MemoryFact,
   type OpsOverview,
+  type ProdTelemetry,
   type ReminderItem,
+  type SwarmReport,
   type SwarmState,
   type VaultItem,
   type VaultKind,
   type VoiceProfileId,
 } from '../lib/opsApi';
 import { playCue } from '../lib/jarvisCues';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { EmptyStateCard, SkeletonGrid } from '../components/ui/SkeletonCard';
 import { TaskScanner3D, scannerModeForTool, type ScannerMode, type ScannerTopology } from '../components/TaskScanner3D';
 
 type TabId = 'overview' | 'swarm' | 'tools' | 'aiml' | 'cyber' | 'vault' | 'auto' | 'ops';
@@ -127,17 +134,29 @@ export function OperationsPage() {
   const [newAgentTools, setNewAgentTools] = useState('net_monitor, llm_security_scan');
   const [newAgentTopo, setNewAgentTopo] = useState<'globe' | 'shield' | 'neural' | 'torus' | 'constellation'>('shield');
   const [swarmGoal, setSwarmGoal] = useState('Design a hardened, fast multi-agent AI assistant architecture with OWASP LLM defense and local RAG.');
+  const [swarmTarget, setSwarmTarget] = useState('');
   const [swarmTeam, setSwarmTeam] = useState<string[]>(['coder_agent', 'aiml_agent', 'cyber_agent']);
+  const [swarmDomain, setSwarmDomain] = useState<'all' | 'cyber' | 'aiml' | 'core'>('all');
+  const [swarmGroupFilter, setSwarmGroupFilter] = useState<string>('all');
+  const [swarmQuery, setSwarmQuery] = useState('');
   const [swarmSynth, setSwarmSynth] = useState(true);
   const [swarmTools, setSwarmTools] = useState(true);
+  const [swarmReport, setSwarmReport] = useState<SwarmReport | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [memory, setMemory] = useState<MemoryFact[]>([]);
   const [actions, setActions] = useState<ActionEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [telemetry, setTelemetry] = useState<ProdTelemetry | null>(null);
+  const [memFormError, setMemFormError] = useState('');
+  const [remFormError, setRemFormError] = useState('');
 
   // Tool Studio state
   const [toolFilter, setToolFilter] = useState('');
   const [catFilter, setCatFilter] = useState('all');
+  const [toolPage, setToolPage] = useState(0);
+  const debouncedToolFilter = useDebouncedValue(toolFilter, 250);
+  const debouncedSwarmQuery = useDebouncedValue(swarmQuery, 250);
   const [editing, setEditing] = useState<CustomToolDef | null>(null);
   const [paramsJson, setParamsJson] = useState('');
   const [headersJson, setHeadersJson] = useState('{}');
@@ -200,7 +219,7 @@ export function OperationsPage() {
   const refreshAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, tools, custom, tmpls, vault, autos, sw, rems, mem, acts] = await Promise.all([
+      const [ov, tools, custom, tmpls, vault, autos, sw, rems, mem, acts, tel] = await Promise.all([
         opsApi.overview(),
         opsApi.listAllTools(),
         opsApi.listCustomTools(),
@@ -211,6 +230,7 @@ export function OperationsPage() {
         opsApi.listReminders(),
         opsApi.listMemory(),
         opsApi.actions(60),
+        opsApi.getTelemetry().catch(() => null),
       ]);
       setOverview(ov);
       setCatalog(tools.tools);
@@ -223,6 +243,7 @@ export function OperationsPage() {
       setReminders(rems.reminders);
       setMemory(mem.facts);
       setActions(acts.actions);
+      setTelemetry(tel);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load Operations data');
     } finally {
@@ -242,10 +263,27 @@ export function OperationsPage() {
   useEffect(() => {
     if (tab !== 'swarm' && !(swarm && swarm.active_count > 0)) return;
     const id = setInterval(() => {
-      opsApi.getSwarm().then(setSwarm).catch(() => { });
+      opsApi.getSwarm().then((sw) => {
+        setSwarm(sw);
+        if (sw.missions.length > 0 && sw.active_count === 0) {
+          opsApi.getSwarmReport(sw.missions[0].id).then(setSwarmReport).catch(() => { });
+        }
+      }).catch(() => { });
     }, 1200);
     return () => clearInterval(id);
   }, [tab, swarm?.active_count]);
+
+  const loadMissionReport = useCallback(async (missionId = 'latest') => {
+    setReportBusy(true);
+    try {
+      const rep = await opsApi.getSwarmReport(missionId);
+      setSwarmReport(rep);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No mission report available yet');
+    } finally {
+      setReportBusy(false);
+    }
+  }, []);
 
   const cuesEnabled = overview?.prefs.sound_cues ?? true;
 
@@ -393,17 +431,26 @@ export function OperationsPage() {
   };
 
   const filteredCatalog = useMemo(() => {
-    const q = toolFilter.trim().toLowerCase();
+    const q = debouncedToolFilter.trim().toLowerCase();
     return catalog.filter((t) => {
       if (catFilter !== 'all' && t.category !== catFilter && t.source !== catFilter) return false;
       if (!q) return true;
       return (
         t.name.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q) ||
-        t.source.toLowerCase().includes(q)
+        t.source.toLowerCase().includes(q) ||
+        (t.group || '').toLowerCase().includes(q)
       );
     });
-  }, [catalog, toolFilter, catFilter]);
+  }, [catalog, debouncedToolFilter, catFilter]);
+
+  const PAGE_SIZE = 25;
+  const totalToolPages = Math.max(1, Math.ceil(filteredCatalog.length / PAGE_SIZE));
+  const safeToolPage = Math.min(toolPage, totalToolPages - 1);
+  const pagedCatalog = useMemo(
+    () => filteredCatalog.slice(safeToolPage * PAGE_SIZE, (safeToolPage + 1) * PAGE_SIZE),
+    [filteredCatalog, safeToolPage],
+  );
 
   const TABS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
     { id: 'overview', label: 'Command Center', icon: Sparkles },
@@ -551,8 +598,8 @@ export function OperationsPage() {
                         setPreviewScanMode(tp === 'shield' || tp === 'globe' ? 'scan' : tp === 'alert' ? 'alert' : tp === 'constellation' ? 'research' : 'idle');
                       }}
                       className={`px-2 py-1 rounded text-[10px] font-mono uppercase border cursor-pointer ${previewTopo === tp
-                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
-                          : 'bg-white/5 text-slate-400 border-white/10'
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
+                        : 'bg-white/5 text-slate-400 border-white/10'
                         }`}
                     >
                       {tp}
@@ -676,17 +723,192 @@ export function OperationsPage() {
                   <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-400">Parallel AI Team Orchestrator</div>
                   <h2 className="text-base font-semibold text-slate-100 mt-0.5">Deploy Multiple Specialized AI Agents Simultaneously</h2>
                 </div>
-                <span className="text-[11px] font-mono text-slate-400">{swarmTeam.length} agent(s) selected</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {swarm?.tools_summary && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-400/30 text-emerald-300">
+                      {swarm.tools_summary.cyber_tools} Cyber + {swarm.tools_summary.aiml_tools} AI/ML Real Tools
+                    </span>
+                  )}
+                  <span className="text-[11px] font-mono text-slate-400">{swarmTeam.length} agent(s) selected</span>
+                </div>
               </div>
               <textarea
                 value={swarmGoal}
                 onChange={(e) => setSwarmGoal(e.target.value)}
                 rows={2}
-                placeholder="Describe your task or mission — every selected specialist AI will execute concurrently and report back..."
+                placeholder="Describe your task or mission — every selected specialist AI will run real tools concurrently and compile a grouped report..."
                 className="w-full px-3 py-2 rounded-lg bg-slate-950/80 border border-white/15 text-xs text-slate-100 outline-none focus:border-cyan-400/60"
               />
               <div className="flex flex-wrap items-center gap-2">
-                {(swarm?.agents ?? []).map((ag) => {
+                <input
+                  value={swarmTarget}
+                  onChange={(e) => setSwarmTarget(e.target.value)}
+                  placeholder="Optional authorized target URL / domain / repo path (e.g. http://127.0.0.1:8000/v1/health or src/dhiyami/server)"
+                  className="flex-1 min-w-[260px] px-3 py-1.5 rounded-lg bg-slate-950/80 border border-white/15 text-xs font-mono text-slate-100 outline-none focus:border-cyan-400/60"
+                />
+                <button
+                  onClick={async () => {
+                    if (!swarmGoal.trim()) return;
+                    playCue('tool_start', cuesEnabled);
+                    try {
+                      const out = await opsApi.launchGroupSwarm({
+                        goal: swarmGoal.trim(),
+                        category: swarmDomain === 'all' ? 'cyber' : swarmDomain,
+                        groups: swarmGroupFilter !== 'all' ? [swarmGroupFilter] : [],
+                        target: swarmTarget.trim(),
+                        include_synthesis: swarmSynth,
+                        run_tools: swarmTools,
+                      });
+                      toast.success(`Launched grouped swarm (${out.task_ids.length} real agents)`);
+                      setSwarm(await opsApi.getSwarm());
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : 'Grouped launch failed');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Layers size={13} />
+                  Run Active Group + Report
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    ['all', `All (${swarm?.agents?.length ?? 0})`],
+                    ['cyber', `Cyber & Hacking (${(swarm?.agents ?? []).filter((a) => a.category === 'cyber').length})`],
+                    ['aiml', `AI / ML (${(swarm?.agents ?? []).filter((a) => a.category === 'aiml').length})`],
+                    ['core', `Core (${(swarm?.agents ?? []).filter((a) => !a.category || a.category === 'core').length})`],
+                  ] as const).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      onClick={() => {
+                        setSwarmDomain(k);
+                        setSwarmGroupFilter('all');
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                        swarmDomain === k
+                          ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/10 bg-white/[0.02] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() =>
+                      setSwarmTeam(
+                        (swarm?.agents ?? []).filter((a) => a.category === 'cyber').slice(0, 12).map((a) => a.id),
+                      )
+                    }
+                    className="px-2 py-1 rounded-lg text-[10px] border border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
+                  >
+                    + Cyber Pack (12)
+                  </button>
+                  <button
+                    onClick={() =>
+                      setSwarmTeam(
+                        (swarm?.agents ?? []).filter((a) => a.category === 'aiml').slice(0, 10).map((a) => a.id),
+                      )
+                    }
+                    className="px-2 py-1 rounded-lg text-[10px] border border-purple-400/35 text-purple-300 hover:bg-purple-500/15 cursor-pointer"
+                  >
+                    + AI/ML Pack (10)
+                  </button>
+                </div>
+                <input
+                  value={swarmQuery}
+                  onChange={(e) => setSwarmQuery(e.target.value)}
+                  placeholder="Filter agents (OSINT, QLoRA, JWT, RAG...)"
+                  className="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-white/15 text-[11px] text-slate-100 outline-none w-56"
+                />
+              </div>
+
+              {/* Agent Groups Selector Strip */}
+              {(swarm?.groups ?? []).length > 0 && (
+                <div className="rounded-lg bg-black/35 border border-white/10 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    <span>Specialized Agent Groups ({(swarm?.groups ?? []).filter((g) => swarmDomain === 'all' || g.category === swarmDomain).length})</span>
+                    {swarmGroupFilter !== 'all' && (
+                      <button onClick={() => setSwarmGroupFilter('all')} className="text-cyan-400 hover:underline cursor-pointer">
+                        Show All Groups
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
+                    {(swarm?.groups ?? [])
+                      .filter((g) => swarmDomain === 'all' || g.category === swarmDomain)
+                      .map((g) => {
+                        const active = swarmGroupFilter === g.label;
+                        return (
+                          <div
+                            key={g.id}
+                            className={`rounded-lg p-2 border transition-all flex flex-col justify-between gap-1.5 ${
+                              active ? 'bg-cyan-500/10 border-cyan-400/50' : 'bg-white/[0.02] border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <button
+                                onClick={() => setSwarmGroupFilter(active ? 'all' : g.label)}
+                                className="text-left text-[11px] font-semibold text-slate-100 hover:text-cyan-200 cursor-pointer flex items-center gap-1.5 truncate"
+                              >
+                                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: g.accent }} />
+                                <span className="truncate">{g.label}</span>
+                              </button>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-300 shrink-0">
+                                {g.count}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 line-clamp-1">{g.description}</p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => {
+                                  setSwarmTeam(g.agent_ids.slice(0, 20));
+                                  setSwarmGroupFilter(g.label);
+                                  toast.info(`Selected ${g.count} agents in "${g.label}"`);
+                                }}
+                                className="px-2 py-0.5 rounded text-[10px] border border-white/15 text-slate-300 hover:text-white cursor-pointer"
+                              >
+                                Select ({g.count})
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  if (!swarmGoal.trim()) return;
+                                  playCue('tool_start', cuesEnabled);
+                                  try {
+                                    const out = await opsApi.launchGroupSwarm({
+                                      goal: swarmGoal.trim(),
+                                      groups: [g.label],
+                                      target: swarmTarget.trim(),
+                                      include_synthesis: swarmSynth,
+                                      run_tools: swarmTools,
+                                    });
+                                    toast.success(`Launched group "${g.label}" (${out.task_ids.length} agents)`);
+                                    setSwarm(await opsApi.getSwarm());
+                                  } catch (e) {
+                                    toast.error(e instanceof Error ? e.message : 'Group launch failed');
+                                  }
+                                }}
+                                className="ml-auto px-2 py-0.5 rounded text-[10px] border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                              >
+                                Run Group
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto pr-1">
+                {(swarm?.agents ?? [])
+                  .filter((ag) => (swarmDomain === 'all' || (ag.category || 'core') === swarmDomain))
+                  .filter((ag) => (swarmGroupFilter === 'all' || (ag.group || 'General') === swarmGroupFilter))
+                  .filter((ag) => {
+                    const q = debouncedSwarmQuery.trim().toLowerCase();
+                    return !q || `${ag.name} ${ag.role} ${ag.group || ''} ${ag.tools.join(' ')}`.toLowerCase().includes(q);
+                  })
+                  .map((ag) => {
                   const picked = swarmTeam.includes(ag.id);
                   return (
                     <button
@@ -711,34 +933,44 @@ export function OperationsPage() {
                 <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" checked={swarmTools} onChange={(e) => setSwarmTools(e.target.checked)} />
-                    Auto-attach live tool context
+                    Execute real backend tools per agent
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" checked={swarmSynth} onChange={(e) => setSwarmSynth(e.target.checked)} />
-                    Chief Coordinator synthesis
+                    Chief Coordinator synthesis &amp; grouped report
                   </label>
                 </div>
-                <button
-                  onClick={async () => {
-                    if (!swarmGoal.trim() || swarmTeam.length === 0) return;
-                    playCue('tool_start', cuesEnabled);
-                    try {
-                      await opsApi.launchAiSwarm({
-                        goal: swarmGoal.trim(),
-                        agent_ids: swarmTeam,
-                        include_synthesis: swarmSynth,
-                        run_tools: swarmTools,
-                      });
-                      toast.success(`Deployed ${swarmTeam.length} AI agent(s) in parallel`);
-                      setSwarm(await opsApi.getSwarm());
-                    } catch (e) {
-                      toast.error(e instanceof Error ? e.message : 'Swarm launch failed');
-                    }
-                  }}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-400/55 hover:bg-cyan-500/35 cursor-pointer"
-                >
-                  Deploy {swarmTeam.length} AI Agents in Parallel
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => loadMissionReport('latest')}
+                    className="px-3 py-2 rounded-lg text-xs font-medium border border-white/15 text-slate-200 hover:bg-white/5 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <FileText size={13} />
+                    Latest Report
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!swarmGoal.trim() || swarmTeam.length === 0) return;
+                      playCue('tool_start', cuesEnabled);
+                      try {
+                        await opsApi.launchAiSwarm({
+                          goal: swarmGoal.trim(),
+                          agent_ids: swarmTeam,
+                          target: swarmTarget.trim(),
+                          include_synthesis: swarmSynth,
+                          run_tools: swarmTools,
+                        });
+                        toast.success(`Deployed ${swarmTeam.length} real agent(s) in parallel`);
+                        setSwarm(await opsApi.getSwarm());
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : 'Swarm launch failed');
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-400/55 hover:bg-cyan-500/35 cursor-pointer"
+                  >
+                    Deploy {swarmTeam.length} AI Agents in Parallel
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -793,9 +1025,16 @@ export function OperationsPage() {
               </div>
             </div>
 
-            {/* Specialized Agents Roster */}
+            {/* Specialized Agents Roster (Filterable by Domain & Group) */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(swarm?.agents ?? []).map((ag) => {
+              {(swarm?.agents ?? [])
+                .filter((ag) => swarmDomain === 'all' || (ag.category || 'core') === swarmDomain)
+                .filter((ag) => swarmGroupFilter === 'all' || (ag.group || 'General') === swarmGroupFilter)
+                .filter((ag) => {
+                  const q = swarmQuery.trim().toLowerCase();
+                  return !q || `${ag.name} ${ag.role} ${ag.group || ''} ${ag.tools.join(' ')}`.toLowerCase().includes(q);
+                })
+                .map((ag, idx) => {
                 const running = (swarm?.tasks ?? []).find((t) => t.agent_id === ag.id && (t.status === 'running' || t.status === 'queued'));
                 return (
                   <div key={ag.id} className="rounded-xl p-3.5 space-y-2.5" style={cardStyle}>
@@ -803,9 +1042,17 @@ export function OperationsPage() {
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                           <span className="inline-block w-2 h-2 rounded-full" style={{ background: ag.accent }} />
-                          <span>{ag.name}</span>
+                          <span className="truncate">{ag.name}</span>
+                          {ag.category && (
+                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+                              {ag.category}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-400 truncate">{ag.role}</div>
+                        {ag.group && (
+                          <div className="text-[10px] font-mono text-cyan-400/80 truncate mt-0.5">{ag.group}</div>
+                        )}
                       </div>
                       {!ag.builtin && (
                         <button
@@ -819,12 +1066,19 @@ export function OperationsPage() {
                         </button>
                       )}
                     </div>
-                    <TaskScanner3D
-                      topology={running ? running.topology : ag.topology}
-                      stage={running ? (running.status === 'running' ? 2 : 1) : 0}
-                      activeTask={running ? running.label : `${ag.id}_standby`}
-                      compact
-                    />
+                    {(running || idx < 6) ? (
+                      <TaskScanner3D
+                        topology={running ? running.topology : ag.topology}
+                        stage={running ? (running.status === 'running' ? 2 : 1) : 0}
+                        activeTask={running ? running.label : `${ag.id}_standby`}
+                        compact
+                      />
+                    ) : (
+                      <div className="flex items-center justify-between rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px] font-mono text-slate-400">
+                        <span>TOPO: {ag.topology.toUpperCase()}</span>
+                        <span style={{ color: ag.accent }}>READY · {ag.preferred_model || 'auto'}</span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1">
                       {ag.tools.slice(0, 5).map((tl) => (
                         <span key={tl} className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-300">
@@ -882,6 +1136,154 @@ export function OperationsPage() {
               >
                 + Register Agent
               </button>
+            </div>
+
+            {/* Live Grouped Execution Report */}
+            <div className="rounded-xl p-4 space-y-3" style={{ ...cardStyle, borderColor: 'rgba(61,255,168,0.3)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-emerald-400">Consolidated Multi-Agent Output</div>
+                  <h2 className="text-sm font-semibold text-slate-100">Grouped Execution Report (Cyber &amp; AI/ML Domains)</h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(swarm?.missions ?? []).length > 0 && (
+                    <select
+                      value={swarmReport?.mission_id || swarm?.missions[0]?.id || 'latest'}
+                      onChange={(e) => loadMissionReport(e.target.value)}
+                      className="px-2 py-1 rounded bg-slate-900/80 border border-white/15 text-[11px] text-slate-200 max-w-56"
+                    >
+                      {(swarm?.missions ?? []).map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    onClick={() => loadMissionReport(swarmReport?.mission_id || 'latest')}
+                    disabled={reportBusy}
+                    className="px-2.5 py-1 rounded text-[11px] border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer flex items-center gap-1"
+                  >
+                    <RefreshCw size={11} className={reportBusy ? 'animate-spin' : ''} />
+                    {reportBusy ? 'Building...' : 'Build Report'}
+                  </button>
+                  {swarmReport && (
+                    <>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(swarmReport.markdown);
+                          toast.success('Copied Markdown report to clipboard');
+                        }}
+                        className="px-2.5 py-1 rounded text-[11px] border border-white/15 text-slate-300 hover:text-white cursor-pointer flex items-center gap-1"
+                      >
+                        <Copy size={11} />
+                        Copy MD
+                      </button>
+                      <button
+                        onClick={() => {
+                          const blob = new Blob([swarmReport.markdown], { type: 'text/markdown;charset=utf-8' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `dhiyami-swarm-report-${swarmReport.mission_id}.md`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="px-2.5 py-1 rounded text-[11px] border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 cursor-pointer flex items-center gap-1"
+                      >
+                        <Download size={11} />
+                        Export .MD
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {!swarmReport ? (
+                <p className="text-xs text-slate-400">
+                  Run any group or agent swarm above, or click <b>Build Report</b> to inspect grouped findings, tool telemetry, severity counts, and exportable Markdown.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                    <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                      <div className="text-[10px] font-mono text-slate-400">GROUPS</div>
+                      <div className="text-base font-bold text-cyan-300">{swarmReport.summary.groups_count}</div>
+                    </div>
+                    <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                      <div className="text-[10px] font-mono text-slate-400">COMPLETED</div>
+                      <div className="text-base font-bold text-emerald-300">{swarmReport.summary.completed}/{swarmReport.summary.total_tasks}</div>
+                    </div>
+                    <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                      <div className="text-[10px] font-mono text-slate-400">REAL TOOLS</div>
+                      <div className="text-base font-bold text-purple-300">{swarmReport.summary.tools_executed}</div>
+                    </div>
+                    <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                      <div className="text-[10px] font-mono text-slate-400">FINDINGS</div>
+                      <div className="text-base font-bold text-amber-300">{swarmReport.summary.total_findings}</div>
+                    </div>
+                    <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                      <div className="text-[10px] font-mono text-slate-400">CRIT / HIGH / MED</div>
+                      <div className="text-xs font-bold text-rose-300 mt-1">
+                        {swarmReport.summary.severity_breakdown.critical ?? 0} / {swarmReport.summary.severity_breakdown.high ?? 0} / {swarmReport.summary.severity_breakdown.medium ?? 0}
+                      </div>
+                    </div>
+                  </div>
+
+                  {swarmReport.coordinator_summary && (
+                    <div className="rounded-lg bg-amber-500/10 border border-amber-400/35 p-3 text-xs text-amber-100 whitespace-pre-wrap">
+                      {swarmReport.coordinator_summary}
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5 max-h-[28rem] overflow-y-auto pr-1">
+                    {swarmReport.groups.map((grp, gi) => (
+                      <details key={`${grp.category}-${grp.group}-${gi}`} open className="rounded-lg bg-white/[0.02] border border-white/10 p-3">
+                        <summary className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-100 cursor-pointer">
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
+                            {grp.category}
+                          </span>
+                          <span>{grp.group}</span>
+                          <span className="ml-auto text-[10px] font-mono text-slate-400">
+                            {grp.agent_count} agent(s) · {grp.tool_runs} tool run(s) · {grp.findings_count} finding(s)
+                          </span>
+                        </summary>
+                        <div className="mt-2.5 space-y-2">
+                          {grp.agents.map((ag) => (
+                            <div key={ag.task_id} className="rounded-lg bg-black/45 border border-white/10 p-2.5 text-xs space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-slate-100">{ag.agent_name}</span>
+                                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/5 text-slate-300">{ag.status}</span>
+                                <span className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${
+                                  ag.severity === 'critical' || ag.severity === 'high'
+                                    ? 'bg-rose-500/20 text-rose-300'
+                                    : ag.severity === 'medium'
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : 'bg-emerald-500/15 text-emerald-300'
+                                }`}>
+                                  {ag.severity}
+                                </span>
+                                {ag.tool && <span className="text-[10px] font-mono text-cyan-400">tool: {ag.tool}</span>}
+                                {ag.elapsed_ms !== null && <span className="ml-auto text-[10px] font-mono text-slate-500">{ag.elapsed_ms} ms</span>}
+                              </div>
+                              {ag.highlights.length > 0 && (
+                                <ul className="list-disc pl-4 text-[11px] text-slate-300 space-y-0.5">
+                                  {ag.highlights.map((h, hi) => (
+                                    <li key={hi}>{h}</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {ag.response && (
+                                <div className="text-[11px] text-slate-200 whitespace-pre-wrap pt-1 border-t border-white/5">
+                                  {ag.response}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Live Parallel Execution Results */}
@@ -954,12 +1356,12 @@ export function OperationsPage() {
                   style={{ borderColor: 'var(--color-border)' }}
                 >
                   <option value="all">All ({catalog.length})</option>
+                  <option value="cyber">Cybersecurity ({catalog.filter((t) => t.category === 'cyber').length})</option>
+                  <option value="aiml">AI / ML ({catalog.filter((t) => t.category === 'aiml').length})</option>
                   <option value="custom">Custom ({customTools.length})</option>
                   <option value="coder">Coder</option>
-                  <option value="aiml">AI / ML</option>
-                  <option value="cyber">Cybersecurity</option>
                   <option value="assistant">Assistant</option>
-                  <option value="system">System</option>
+                  <option value="research">Research</option>
                 </select>
               </div>
               <button
@@ -991,8 +1393,8 @@ export function OperationsPage() {
                       <button
                         onClick={() => void toggleCustomEnabled(ct)}
                         className={`text-[10px] font-mono px-2 py-0.5 rounded-full cursor-pointer border ${ct.enabled
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
-                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                          : 'bg-slate-800 text-slate-400 border-slate-700'
                           }`}
                       >
                         {ct.enabled ? 'ENABLED' : 'PAUSED'}
@@ -1053,8 +1455,8 @@ export function OperationsPage() {
                           onClick={() => void installTemplate(tmpl.name)}
                           disabled={Boolean(tmpl.installed)}
                           className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium border shrink-0 cursor-pointer ${tmpl.installed
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30 opacity-80 cursor-default'
-                              : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40 hover:bg-cyan-500/25'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30 opacity-80 cursor-default'
+                            : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40 hover:bg-cyan-500/25'
                             }`}
                         >
                           <Download size={10} /> {tmpl.installed ? 'Installed' : 'Install'}
@@ -1067,28 +1469,58 @@ export function OperationsPage() {
               </div>
             )}
 
-            {/* Full Catalog Table */}
+            {/* Full Catalog Table (Debounced + Paginated + Skeleton) */}
             <div className="rounded-xl overflow-hidden" style={cardStyle}>
-              <div className="px-4 py-3 border-b text-xs font-semibold text-slate-200" style={{ borderColor: 'var(--color-border)' }}>
-                Registered Tool Catalog ({filteredCatalog.length})
+              <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-200" style={{ borderColor: 'var(--color-border)' }}>
+                <span>Registered Tool Catalog ({filteredCatalog.length})</span>
+                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+                  <button
+                    disabled={safeToolPage <= 0}
+                    onClick={() => setToolPage((p) => Math.max(0, p - 1))}
+                    className="px-2 py-0.5 rounded border border-white/15 disabled:opacity-40 cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span>Page {safeToolPage + 1} / {totalToolPages}</span>
+                  <button
+                    disabled={safeToolPage >= totalToolPages - 1}
+                    onClick={() => setToolPage((p) => Math.min(totalToolPages - 1, p + 1))}
+                    className="px-2 py-0.5 rounded border border-white/15 disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
+              {loading && catalog.length === 0 ? (
+                <div className="p-4"><SkeletonGrid count={3} /></div>
+              ) : filteredCatalog.length === 0 ? (
+                <div className="p-4">
+                  <EmptyStateCard
+                    title="No matching tools"
+                    description="Try clearing your search filter or selecting All categories."
+                    actionLabel="Reset Filters"
+                    onAction={() => { setToolFilter(''); setCatFilter('all'); setToolPage(0); }}
+                  />
+                </div>
+              ) : (
               <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-white/[0.03] text-[10px] uppercase tracking-wider text-slate-400 sticky top-0">
                     <tr>
                       <th className="px-4 py-2">Tool</th>
                       <th className="px-4 py-2">Category</th>
-                      <th className="px-4 py-2">Source</th>
+                      <th className="px-4 py-2">Group</th>
                       <th className="px-4 py-2">Risk</th>
                       <th className="px-4 py-2">Description</th>
+                      <th className="px-4 py-2">Run</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {filteredCatalog.map((t) => (
+                    {pagedCatalog.map((t) => (
                       <tr key={`${t.source}-${t.name}`} className="hover:bg-white/[0.02]">
                         <td className="px-4 py-2.5 font-mono text-cyan-300 whitespace-nowrap">{t.name}</td>
                         <td className="px-4 py-2.5 text-slate-300">{t.category}</td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">{t.source}</td>
+                        <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">{t.group || t.source}</td>
                         <td className="px-4 py-2.5">
                           <span
                             className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded"
@@ -1098,11 +1530,32 @@ export function OperationsPage() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-slate-400 max-w-md truncate">{t.description}</td>
+                        <td className="px-4 py-2.5">
+                          {['specialist', 'cyber_defense', 'cyber_arsenal', 'aiml_arsenal'].includes(t.source) && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  const res = await opsApi.runSpecialist(t.name, {});
+                                  setSpecResult(res.result);
+                                  setSpecElapsed(res.elapsed_ms);
+                                  setActiveSpec(t.name);
+                                  toast.success(`${t.name} completed in ${res.elapsed_ms}ms`);
+                                } catch (e) {
+                                  toast.error(e instanceof Error ? e.message : 'Run failed');
+                                }
+                              }}
+                              className="px-2 py-0.5 rounded text-[10px] border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                            >
+                              Run
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           </motion.div>
         )}
@@ -1838,8 +2291,8 @@ export function OperationsPage() {
                             await refreshAll();
                           }}
                           className={`text-[10px] font-mono px-2 py-1 rounded border cursor-pointer ${job.enabled
-                              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30'
-                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
                             }`}
                         >
                           {job.enabled ? 'ACTIVE' : 'PAUSED'}
@@ -1872,30 +2325,58 @@ export function OperationsPage() {
                 <div className="flex gap-2">
                   <input
                     value={newFact}
-                    onChange={(e) => setNewFact(e.target.value)}
+                    onChange={(e) => { setNewFact(e.target.value); if (memFormError) setMemFormError(''); }}
                     placeholder="Add a persistent fact to remember..."
                     className="flex-1 px-3 py-1.5 rounded bg-slate-900/80 border border-white/10 text-xs text-slate-100"
                   />
                   <button
                     onClick={async () => {
-                      if (!newFact.trim()) return;
-                      await opsApi.addMemory(newFact.trim());
+                      const factText = newFact.trim();
+                      if (!factText) { setMemFormError('Enter a fact before saving.'); return; }
+                      const tempId = Date.now();
+                      setMemory((prev) => [{ id: tempId, fact: factText, ts: Date.now() / 1000, ts_iso: 'just now' }, ...prev]);
                       setNewFact('');
-                      await refreshAll();
+                      try {
+                        await opsApi.addMemory(factText);
+                        toast.success('Memory saved', {
+                          action: {
+                            label: 'Undo',
+                            onClick: async () => {
+                              await opsApi.deleteMemory({ fact: factText });
+                              await refreshAll();
+                            },
+                          },
+                        });
+                        await refreshAll();
+                      } catch (e) {
+                        setMemory((prev) => prev.filter((x) => x.id !== tempId));
+                        toast.error(e instanceof Error ? e.message : 'Failed to save memory');
+                      }
                     }}
                     className="px-3 py-1.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-xs cursor-pointer"
                   >
                     Save
                   </button>
                 </div>
+                {memFormError && <div role="alert" className="text-[11px] text-rose-400">{memFormError}</div>}
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
                   {memory.map((m) => (
                     <div key={m.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded bg-white/[0.02] border border-white/5 text-xs">
                       <span className="text-slate-200">{m.fact}</span>
                       <button
                         onClick={async () => {
+                          const removed = m;
+                          setMemory((prev) => prev.filter((x) => x.id !== m.id));
                           await opsApi.deleteMemory({ id: m.id });
-                          await refreshAll();
+                          toast('Memory deleted', {
+                            action: {
+                              label: 'Undo',
+                              onClick: async () => {
+                                await opsApi.addMemory(removed.fact);
+                                await refreshAll();
+                              },
+                            },
+                          });
                         }}
                         className="text-slate-500 hover:text-rose-400 cursor-pointer"
                       >
@@ -1903,7 +2384,9 @@ export function OperationsPage() {
                       </button>
                     </div>
                   ))}
-                  {memory.length === 0 && <p className="text-xs text-slate-500">No stored memory facts yet.</p>}
+                  {memory.length === 0 && (
+                    <EmptyStateCard title="Memory Empty" description="Store preferences, API rules, or architecture notes cleanly above." />
+                  )}
                 </div>
               </div>
 
@@ -1913,7 +2396,7 @@ export function OperationsPage() {
                 <div className="flex gap-2">
                   <input
                     value={newRemText}
-                    onChange={(e) => setNewRemText(e.target.value)}
+                    onChange={(e) => { setNewRemText(e.target.value); if (remFormError) setRemFormError(''); }}
                     placeholder="Reminder text..."
                     className="flex-1 px-3 py-1.5 rounded bg-slate-900/80 border border-white/10 text-xs text-slate-100"
                   />
@@ -1925,9 +2408,13 @@ export function OperationsPage() {
                   />
                   <button
                     onClick={async () => {
-                      if (!newRemText.trim()) return;
-                      await opsApi.addReminder({ text: newRemText.trim(), in_minutes: Number(newRemMins) || 30 });
+                      const txt = newRemText.trim();
+                      const mins = Number(newRemMins);
+                      if (!txt) { setRemFormError('Reminder text is required.'); return; }
+                      if (!Number.isFinite(mins) || mins < 1) { setRemFormError('Minutes must be >= 1.'); return; }
+                      await opsApi.addReminder({ text: txt, in_minutes: mins });
                       setNewRemText('');
+                      toast.success('Reminder scheduled');
                       await refreshAll();
                     }}
                     className="px-3 py-1.5 rounded bg-violet-500/20 text-violet-200 border border-violet-400/40 text-xs cursor-pointer"
@@ -1935,6 +2422,7 @@ export function OperationsPage() {
                     + Min
                   </button>
                 </div>
+                {remFormError && <div role="alert" className="text-[11px] text-rose-400">{remFormError}</div>}
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
                   {reminders.map((r) => (
                     <div key={r.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded bg-white/[0.02] border border-white/5 text-xs">
@@ -1944,8 +2432,18 @@ export function OperationsPage() {
                       </div>
                       <button
                         onClick={async () => {
+                          const backup = r;
+                          setReminders((prev) => prev.filter((x) => x.id !== r.id));
                           await opsApi.deleteReminder(r.id);
-                          await refreshAll();
+                          toast('Reminder removed', {
+                            action: {
+                              label: 'Undo',
+                              onClick: async () => {
+                                await opsApi.addReminder({ text: backup.text, in_minutes: 30 });
+                                await refreshAll();
+                              },
+                            },
+                          });
                         }}
                         className="text-slate-500 hover:text-rose-400 cursor-pointer"
                       >
@@ -1953,10 +2451,77 @@ export function OperationsPage() {
                       </button>
                     </div>
                   ))}
-                  {reminders.length === 0 && <p className="text-xs text-slate-500">No reminders scheduled.</p>}
+                  {reminders.length === 0 && (
+                    <EmptyStateCard title="No Pending Reminders" description="Schedule follow-ups or maintenance alerts with minute offsets above." />
+                  )}
                 </div>
               </div>
             </div>
+
+            {/* Production Observability: P95 Latency, Cache, Circuit Breakers, Feature Flags & Backups */}
+            {telemetry && (
+              <div className="rounded-xl p-4 space-y-3" style={cardStyle}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-cyan-400">Production Reliability &amp; SRE</div>
+                    <h2 className="text-sm font-semibold text-slate-100">P95 Latency, Cache, Feature Flags &amp; Verified Backups</h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={async () => {
+                        const b = await opsApi.createBackup();
+                        toast.success(`Backup created: ${b.backup_file} (${b.compressed_bytes} B)`);
+                        setTelemetry(await opsApi.getTelemetry());
+                      }}
+                      className="px-3 py-1 rounded text-[11px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 cursor-pointer"
+                    >
+                      Run Backup Now
+                    </button>
+                    <button
+                      onClick={async () => setTelemetry(await opsApi.getTelemetry())}
+                      className="px-2.5 py-1 rounded text-[11px] border border-white/15 text-slate-300 cursor-pointer"
+                    >
+                      Refresh SRE
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-mono text-slate-400">GLOBAL P50 / P95</div>
+                    <div className="text-sm font-bold text-cyan-300">{telemetry.latency.global_p50_ms}ms / {telemetry.latency.global_p95_ms}ms</div>
+                  </div>
+                  <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-mono text-slate-400">CACHE ({telemetry.cache.backend})</div>
+                    <div className="text-sm font-bold text-emerald-300">{Math.round(telemetry.cache.hit_rate * 100)}% hit ({telemetry.cache.entries})</div>
+                  </div>
+                  <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-mono text-slate-400">SQLITE POOL (WAL)</div>
+                    <div className="text-sm font-bold text-purple-300">{telemetry.db_pool.total_checkouts} checkouts</div>
+                  </div>
+                  <div className="rounded-lg bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-mono text-slate-400">BACKUPS / JOBS</div>
+                    <div className="text-sm font-bold text-amber-300">{telemetry.backups.length} backup(s) · {telemetry.jobs.length} job(s)</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(telemetry.feature_flags).map(([fk, fv]) => (
+                    <button
+                      key={fk}
+                      onClick={async () => {
+                        const res = await opsApi.setFeatureFlag(fk, !fv);
+                        setTelemetry((prev) => (prev ? { ...prev, feature_flags: res.flags } : prev));
+                        toast.info(`Flag "${fk}" -> ${!fv ? 'ON' : 'OFF'}`);
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-mono border cursor-pointer ${
+                        fv ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                      }`}
+                    >
+                      {fk}: {fv ? 'ON' : 'OFF'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Full Action Audit Log */}
             <div className="rounded-xl p-4 space-y-2.5" style={cardStyle}>

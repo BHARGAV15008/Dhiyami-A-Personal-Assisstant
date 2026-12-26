@@ -22,15 +22,39 @@ const SKILLS: Array<[string, string, string]> = [
   ['Your voice', 'Answers your voice in standby or continuous conversation mode', '“Dhiyami, learn my voice” · “forget my voice”'],
 ];
 
+function loadVoice(
+  onData: (v: NonNullable<Voice>) => void,
+  onError: (msg: string) => void,
+  retryMs = 2000,
+) {
+  let gone = false;
+  let timer = 0;
+  const load = () =>
+    fetch('/v1/dhiyami/voice', { headers: authHeaders() })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d) => {
+        if (!gone && d) onData(d);
+      })
+      .catch((e: unknown) => {
+        if (gone) return;
+        onError(e instanceof Error ? e.message : 'Unable to reach voice server');
+        timer = window.setTimeout(load, retryMs);
+      });
+  void load();
+  return () => {
+    gone = true;
+    clearTimeout(timer);
+  };
+}
+
 export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => void }) {
   const [step, setStep] = useState(start);
   const [voice, setVoice] = useState<Voice>(null);
-  useEffect(() => {
-    fetch('/v1/dhiyami/voice', { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setVoice(d))
-      .catch(() => undefined);
-  }, []);
+  const [voiceErr, setVoiceErr] = useState('');
+  useEffect(() => loadVoice((v) => (setVoice(v), setVoiceErr('')), setVoiceErr), []);
   const steps = ['Welcome', 'Talking', 'What I can do', 'Your screen', 'Your voice', 'Ready'];
   const last = step === steps.length - 1;
   // Skipping or finishing without a voiceprint still asks for one (it's what keeps
@@ -86,7 +110,7 @@ export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => 
             </ul>
           </>
         )}
-        {step === VOICE && <VoiceSetup voice={voice} setVoice={setVoice} />}
+        {step === VOICE && <VoiceSetup voice={voice} setVoice={setVoice} loadErr={voiceErr} />}
         {last && (
           <>
             <h2>You're set</h2>
@@ -112,7 +136,7 @@ export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => 
   );
 }
 
-function VoiceSetup({ voice, setVoice }: { voice: Voice; setVoice: (v: Voice) => void }) {
+function VoiceSetup({ voice, setVoice, loadErr }: { voice: Voice; setVoice: (v: Voice) => void; loadErr: string }) {
   const lines = voice?.lines ?? [];
   const enrolled = !!voice?.enrolled;
   const setEnrolled = (e: boolean) => setVoice({ lines, enrolled: e });
@@ -189,24 +213,30 @@ function VoiceSetup({ voice, setVoice }: { voice: Voice; setVoice: (v: Voice) =>
           ? 'I already know your voice. Record again to replace it.'
           : 'Read each sentence out loud in your normal voice. I use them to tell you apart from my own voice, videos and other people.'}
       </p>
-      <ol className="jv-voice">
-        {(lines.length ? lines : ['…', '…', '…']).map((line, i) => (
-          <li key={i} className={rec === i ? 'rec' : clips[i] ? 'ok' : i === next ? 'next' : ''}>
-            <span className="jv-voice-line">“{line}”</span>
-            <button
-              className="jv-icon"
-              onClick={() => void record(i)}
-              disabled={!lines.length || (rec !== null && rec !== i)}
-              aria-label={rec === i ? 'Stop recording' : clips[i] ? 'Record again' : 'Record'}
-            >
-              {rec === i ? <Square size={16} /> : clips[i] ? <Check size={16} /> : <Mic size={16} />}
-            </button>
-            {rec === i && <small className="jv-voice-rec">● Recording {secs.toFixed(1)} s · click to stop</small>}
-          </li>
-        ))}
-      </ol>
+      {!lines.length ? (
+        <p className="jv-voice-status" role="status">
+          {loadErr ? `Fetching the sentences to read… (${loadErr}. Trying again every 2 seconds.)` : 'Fetching the sentences to read…'}
+        </p>
+      ) : (
+        <ol className="jv-voice">
+          {lines.map((line, i) => (
+            <li key={i} className={rec === i ? 'rec' : clips[i] ? 'ok' : i === next ? 'next' : ''}>
+              <span className="jv-voice-line">“{line}”</span>
+              <button
+                className="jv-icon"
+                onClick={() => void record(i)}
+                disabled={rec !== null && rec !== i}
+                aria-label={rec === i ? 'Stop recording' : clips[i] ? 'Record again' : 'Record'}
+              >
+                {rec === i ? <Square size={16} /> : clips[i] ? <Check size={16} /> : <Mic size={16} />}
+              </button>
+              {rec === i && <small className="jv-voice-rec">● Recording {secs.toFixed(1)} s · click to stop</small>}
+            </li>
+          ))}
+        </ol>
+      )}
       <div className="jv-voice-actions">
-        <button className="jv-reset jv-go" onClick={() => void save()} disabled={next !== -1 || rec !== null}>
+        <button className="jv-reset jv-go" onClick={() => void save()} disabled={!lines.length || next !== -1 || rec !== null}>
           Save as my voice
         </button>
         {enrolled && <button className="jv-reset" onClick={() => void forget()}>Reset my voice</button>}

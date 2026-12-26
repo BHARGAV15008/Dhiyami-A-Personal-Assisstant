@@ -112,7 +112,19 @@
     --shadow-md: 0 4px 14px -2px rgb(0 0 0 / 0.5), 0 0 0 1px rgba(79, 209, 255, 0.04);
     --shadow-lg: 0 18px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgba(79, 209, 255, 0.06);
 
-    color-scheme: dark;
+    color-scheme: light dark;
+  }
+
+  /* High-contrast pure-black OLED dark accessibility variant */
+  .dark.oled {
+    --color-bg: #000000;
+    --color-bg-secondary: #07080b;
+    --color-bg-tertiary: #111319;
+    --color-surface: #07080b;
+    --color-sidebar: rgba(2, 4, 8, 0.92);
+    --color-border: rgba(34, 211, 238, 0.2);
+    --color-text: #f8fafc;
+    --color-text-secondary: #a1a1aa;
   }
 
   @media (prefers-color-scheme: dark) {

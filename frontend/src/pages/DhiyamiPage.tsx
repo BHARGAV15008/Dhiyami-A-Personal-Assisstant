@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ChevronDown, Crosshair, Eye, Hand, History, Maximize2, Mic, MicOff, Network, Send, Settings2, ShieldAlert, ShieldCheck, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { fetchBiometricStatus, type BiometricAuthStatus } from '../lib/faceAuth';
@@ -18,11 +18,12 @@ import { HandGestureController } from '../components/HandGestureController';
 import { AudioClapDetector } from '../lib/audioClap';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { playCue } from '../lib/jarvisCues';
-import { opsApi, type AssistantModeId, type VoiceProfileId } from '../lib/opsApi';
+import { opsApi, type AssistantModeId, type ClonedVoiceMeta, type VoiceProfileId } from '../lib/opsApi';
+import { VoiceStudioModal } from '../components/VoiceStudioModal';
 import {
   AnimatedReplyText,
-  JarvisModeStrip,
-  JarvisWaveform,
+  UrvashiModeStrip,
+  UrvashiWaveform,
   ToolExecutionRibbon,
   type ActiveToolBadge,
 } from '../components/JarvisHudOverlay';
@@ -42,14 +43,15 @@ type Line = { role: 'user' | 'dhiyami' | 'system'; text: string; meta?: string }
 
 const ACCENTS = {
   dhiyami: {
-    label: 'Dhiyami red', c: '#ff2a1f' },
+    label: 'Dhiyami red', c: '#ff2a1f'
+  },
   neon: { label: 'Neon blue', c: '#2f9bff' },
   arc: { label: 'Arc cyan', c: '#3ee6ff' },
   crimson: { label: 'Crimson', c: '#ff4d5e' },
   gold: { label: 'Gold', c: '#ffc247' },
   emerald: { label: 'Emerald', c: '#3dffa8' },
   violet: { label: 'Violet', c: '#b388ff' },
-} as const ;
+} as const;
 type Accent = keyof typeof ACCENTS;
 
 const KOKORO_VOICES = [
@@ -111,7 +113,7 @@ const NEW_CHAT = /^\W*(dhiyami\W+)?(start (a )?)?(new|fresh) (conversation|chat)
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while dhiyami talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
-const STOP_WORDS = /^\s*(ok(ay)?\s+)?((jarvis|dhiyami)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,](?:please)?[\s.!]*$/i;
+const STOP_WORDS = /^\s*(ok(ay)?\s+)?((Urvashi|dhiyami)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,](?:please)?[\s.!]*$/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
@@ -142,19 +144,28 @@ function loadSettings(): Settings {
   }
 }
 
-function systemPrompt(s: Settings): string {
+function systemPrompt(s: Settings, mode: AssistantModeId = 'default', adhd = false, customPersona = ''): string {
   const length =
-    s.replyStyle === 'short'
-      ? 'Reply in one to three short spoken sentences.'
+    s.replyStyle === 'short' || adhd
+      ? 'Reply in one to three crisp spoken sentences (high focus, no walls of text).'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const language =
     s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
       : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
-      'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
-      '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
+      'Reply in English. If the user speaks any language (Hindi, Hinglish, Marathi, Gujarati, Spanish, etc.), reply naturally in that same language (for Hindi use simple Devanagari script with English tech words in Latin letters).';
+  const personaLead = customPersona
+    ? `Your name is dhiyami: you are currently speaking out loud behaving consistently as "${customPersona}"—stay natural, expressive, and helpful in this persona. `
+    : mode === 'friend'
+      ? 'Your name is dhiyami: you are speaking out loud as the user’s warm, upbeat, loyal best friend—casual, supportive, witty, and encouraging. '
+      : mode === 'girlfriend'
+        ? 'Your name is dhiyami: you are speaking out loud as the user’s affectionate, playful, caring girlfriend companion—attentive, teasing lightly, genuinely caring about their day while staying wholesome and respectful. '
+        : mode === 'romantic'
+          ? 'Your name is dhiyami: you are speaking out loud as the user’s tender, poetic, reassuring romantic partner—warm, devoted, attentive, and uplifting while staying wholesome and PG-13. '
+          : 'Your name is dhiyami: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ';
   return (
-    'Your name is dhiyami: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
+    personaLead +
+    'If the user asks in ANY language to behave, act, or talk like someone (e.g., friend, girlfriend, romantic partner, mentor, teacher, or return to normal), adopt that role immediately in the user’s language (wholesome and respectful) and start your reply with ONLY ONE hidden tag: [[SET_MODE:friend]], [[SET_MODE:girlfriend]], [[SET_MODE:romantic]], [[SET_MODE:default]], or [[SET_PERSONA:<short English role>]]. Never mention the tag. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
     'If asked who you are or who made you, say exactly: I am dhiyami, an Artificial Intelligence created by your creator. ' +
     // Without this it gave that line to every question about OmniRoute, models or speed.
@@ -162,7 +173,7 @@ function systemPrompt(s: Settings): string {
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
     `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
-    (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
+    (s.callMe && mode !== 'girlfriend' && mode !== 'romantic' ? `Address the user as "${s.callMe}" occasionally. ` : '') +
     `The current time is ${new Date().toLocaleString()}.`
   );
 }
@@ -171,6 +182,7 @@ function cleanForSpeech(text: string, creator = ''): string {
   const by = creator ? `created by ${creator}` : 'created by my creator';
   return text
     .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
+    .replace(/\[\[(SET_MODE|SET_PERSONA):[^\]]*(\]\]|$)/gi, '')
     // ponytail: Nemotron ignores persona prompts (verified against NVIDIA's API
     // directly), so rename it in the output. Swap models if this ever leaks.
     .replace(/\b(a |an )?(large )?language model (called |named )?Nemotron\b/gi, 'dhiyami')
@@ -221,7 +233,7 @@ async function* streamTokens(url: string, body: object, signal: AbortSignal, hea
   }
 }
 
-/** dhiyami's voice from the local server (selectable JARVIS /dhiyami / Clean neural voice). */
+/** dhiyami's voice from the local server (selectable Urvashi /dhiyami / Clean neural voice). */
 async function dhiyamiSpeech(text: string, signal?: AbortSignal, profile?: VoiceProfileId): Promise<Blob> {
   const r = await fetch(hub() + '/v1/dhiyami/speak', {
     method: 'POST',
@@ -233,35 +245,65 @@ async function dhiyamiSpeech(text: string, signal?: AbortSignal, profile?: Voice
   return r.blob();
 }
 
-function pickBrowserVoice(name: string, profile: VoiceProfileId = 'jarvis'): SpeechSynthesisVoice | undefined {
+function pickBrowserVoice(name: string, profile: VoiceProfileId = 'aria'): SpeechSynthesisVoice | undefined {
   const voices = speechSynthesis.getVoices();
   if (name) return voices.find((v) => v.name === name);
-  if (profile === 'jarvis') {
-    // JARVIS speaks with a crisp British male voice.
+  if (profile === 'Urvashi' || profile === 'andrew' || profile === 'arjun') {
+    const wantIn = profile === 'arjun';
     return (
-      voices.find((v) => /Ryan.*Natural|Thomas.*Natural/i.test(v.name)) ||
-      voices.find((v) => /en-GB/i.test(v.lang) && /Natural/i.test(v.name) && /male/i.test(v.name)) ||
-      voices.find((v) => /Ryan|George|Daniel|Male/i.test(v.name)) ||
-      voices.find((v) => /en-GB/i.test(v.lang)) ||
+      (wantIn && voices.find((v) => /Prabhat|en-IN.*Male/i.test(v.name))) ||
+      voices.find((v) => /Andrew.*Natural|Oliver.*Natural|Google UK English Male|Ryan.*Natural/i.test(v.name)) ||
+      voices.find((v) => /en-(US|GB)/i.test(v.lang) && /Natural|Neural/i.test(v.name) && /male/i.test(v.name)) ||
+      voices.find((v) => /Daniel|George|David|Oliver|Andrew|Male/i.test(v.name)) ||
       voices.find((v) => /^en/i.test(v.lang))
     );
   }
-  // Dhiyami speaks with a mature, warm female voice (clean falls back to the same).
+  if (profile === 'kavya') {
+    return (
+      voices.find((v) => /Neerja|Heera|Swara|en-IN.*(Natural|Female)/i.test(v.name)) ||
+      voices.find((v) => /en-IN/i.test(v.lang)) ||
+      voices.find((v) => /Google|Ava|Aria|Jenny|Female/i.test(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang))
+    );
+  }
+  if (profile === 'maya' || profile === 'ana') {
+    return (
+      voices.find((v) => /Jenny.*Natural|Ana.*Natural|Zira|Samantha|Google US English/i.test(v.name)) ||
+      voices.find((v) => /en-US/i.test(v.lang) && /Female|Natural/i.test(v.name)) ||
+      voices.find((v) => /Aria|Jenny|Libby|Female/i.test(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang))
+    );
+  }
+  if (profile === 'aria' || profile === 'clean') {
+    return (
+      voices.find((v) => /Ava.*Natural|Aria.*Natural|Jenny.*Natural|Google US English|Samantha/i.test(v.name)) ||
+      voices.find((v) => /en-US/i.test(v.lang) && /Natural|Female/i.test(v.name)) ||
+      voices.find((v) => /Aria|Jenny|Sonia|Libby|Female/i.test(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang))
+    );
+  }
+  // British Lady fallback
   return (
-    voices.find((v) => /Sonia.*Natural|Libby.*Natural|Aria.*Natural/i.test(v.name)) ||
-    voices.find((v) => /en-GB/i.test(v.lang) && /Natural/i.test(v.name) && /female/i.test(v.name)) ||
-    voices.find((v) => /Sonia|Libby|Hazel|Susan|Serena|Aria|Jenny|Female/i.test(v.name)) ||
-    voices.find((v) => /en-GB/i.test(v.lang)) ||
+    voices.find((v) => /Google UK English Female|Hollie.*Natural|Sonia.*Natural|Libby.*Natural/i.test(v.name)) ||
+    voices.find((v) => /en-GB/i.test(v.lang) && /Natural|Female/i.test(v.name)) ||
+    voices.find((v) => /Sonia|Libby|Hollie|Hazel|Susan|Serena|Aria|Jenny|Female/i.test(v.name)) ||
     voices.find((v) => /^en/i.test(v.lang))
   );
 }
 
 export function DhiyamiPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [adhdMode, setAdhdMode] = useState(false);
+  const adhdRef = useRef(false);
+  adhdRef.current = adhdMode;
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
+  const [showVoiceStudio, setShowVoiceStudio] = useState(false);
+  const [voiceClones, setVoiceClones] = useState<ClonedVoiceMeta[]>([]);
+  const [customVoiceLabel, setCustomVoiceLabel] = useState<string>('');
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
@@ -366,7 +408,7 @@ export function DhiyamiPage() {
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [assistantMode, setAssistantMode] = useState<AssistantModeId>('default');
-  const [voiceProfile, setVoiceProfile] = useState<VoiceProfileId>('jarvis');
+  const [voiceProfile, setVoiceProfile] = useState<VoiceProfileId>('aria');
   const [soundCues, setSoundCues] = useState<boolean>(true);
   const [activeTools, setActiveTools] = useState<ActiveToolBadge[]>([]);
   const [scannerMode, setScannerMode] = useState<ScannerMode>('idle');
@@ -400,9 +442,12 @@ export function DhiyamiPage() {
       .catch(() => { });
   }, []);
   const modeRef = useRef<AssistantModeId>('default');
-  const voiceProfileRef = useRef<VoiceProfileId>('jarvis');
+  const [customPersona, setCustomPersona] = useState<string>('');
+  const customPersonaRef = useRef<string>('');
+  const voiceProfileRef = useRef<VoiceProfileId>('aria');
   const soundCuesRef = useRef<boolean>(true);
   modeRef.current = assistantMode;
+  customPersonaRef.current = customPersona;
   voiceProfileRef.current = voiceProfile;
   soundCuesRef.current = soundCues;
 
@@ -414,9 +459,28 @@ export function DhiyamiPage() {
           setAssistantMode(res.prefs.mode);
           setVoiceProfile(res.prefs.voice_profile);
           setSoundCues(res.prefs.sound_cues);
+          const lbl = (res.prefs as unknown as { custom_voice_label?: string }).custom_voice_label;
+          if (lbl) setCustomVoiceLabel(lbl);
         }
+        const rawClones = (res as unknown as { clones?: ClonedVoiceMeta[] })?.clones;
+        if (Array.isArray(rawClones)) setVoiceClones(rawClones);
       })
       .catch(() => { });
+    fetch(hub() + '/v1/dhiyami/accessibility', { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.adhd === 'boolean') setAdhdMode(d.adhd);
+      })
+      .catch(() => { });
+  }, []);
+
+  const toggleAdhdMode = useCallback((enabled: boolean) => {
+    setAdhdMode(enabled);
+    fetch(hub() + '/v1/dhiyami/accessibility', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ adhd: enabled }),
+    }).catch(() => { });
   }, []);
 
   const changeMode = useCallback((m: AssistantModeId) => {
@@ -428,6 +492,9 @@ export function DhiyamiPage() {
       aiml: 'violet',
       cyber: 'emerald',
       research: 'gold',
+      friend: 'emerald',
+      girlfriend: 'crimson',
+      romantic: 'violet',
     };
     setSettings((prev) => ({ ...prev, accent: accentMap[m] || prev.accent }));
     opsApi.setMode({ mode: m }).catch(() => { });
@@ -944,12 +1011,12 @@ export function DhiyamiPage() {
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi
           ? (() => {
-              const hindiVoices = speechSynthesis.getVoices().filter((x) => x.lang === 'hi-IN');
-              const wantMale = voiceProfileRef.current === 'jarvis';
-              return wantMale
-                ? hindiVoices.find((x) => /Madhur|Male/i.test(x.name)) || hindiVoices[0]
-                : hindiVoices.find((x) => /Swara|Heera|Female/i.test(x.name)) || hindiVoices[0];
-            })()
+            const hindiVoices = speechSynthesis.getVoices().filter((x) => x.lang === 'hi-IN');
+            const wantMale = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
+            return wantMale
+              ? hindiVoices.find((x) => /Madhur|Male/i.test(x.name)) || hindiVoices[0]
+              : hindiVoices.find((x) => /Swara|Heera|Female/i.test(x.name)) || hindiVoices[0];
+          })()
           : pickBrowserVoice(s.browserVoice, voiceProfileRef.current);
         if (v) u.voice = v;
         if (hindi) u.lang = 'hi-IN';
@@ -993,6 +1060,65 @@ export function DhiyamiPage() {
       say({ role: 'user', text });
       if (LEARN_VOICE.test(text)) setTour(VOICE);
 
+      const lowerCmd = text.toLowerCase();
+      const isCurrentlyMale = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
+      const hasBehaviorVerb =
+        /\b(behave|act|talk|speak|chat|pretend|sound|reply|respond|be my|like my|like a|ban ke|ban jao|ki tarah|jaisa|jaise|como|comme|wie)\b/i.test(text) ||
+        /तरह|बन जाओ|बन के|सारखी|જેમ|மாதிரி|లాగా|مثل|كأنك/.test(text);
+      if (/\b(normal mode|normal assistant|back to normal|reset persona|stop acting|pehle jaisa|normal ban jao)\b|सामान्य|पहले जैसा/i.test(text)) {
+        changeMode('default');
+        setCustomPersona('');
+        customPersonaRef.current = '';
+      } else if (
+        /\b(friend mode|be my friend|best friend mode)\b/i.test(text) ||
+        (hasBehaviorVerb && (/\b(best friend|bestie|buddy|friend|dost|yaar|amigo|amiga|ami|amie|freund)\b/i.test(text) || /दोस्त|मित्र|सहेली|यार|मैत्रिणी|મિત્ર|صديق/.test(text)))
+      ) {
+        changeMode('friend');
+        setCustomPersona('');
+        customPersonaRef.current = '';
+        if (isCurrentlyMale) changeVoiceProfile('maya');
+      } else if (
+        /\b(girlfriend mode|be my girlfriend)\b/i.test(text) ||
+        (hasBehaviorVerb && (/\b(girlfriend|gf|novia|copine|petite amie|freundin|namorada|janu)\b/i.test(text) || /गर्लफ्रेंड|प्रेमिका|महबूबा|حبيبتي/.test(text)))
+      ) {
+        changeMode('girlfriend');
+        setCustomPersona('');
+        customPersonaRef.current = '';
+        if (isCurrentlyMale) changeVoiceProfile('aria');
+      } else if (
+        /\b(romantic mode|romantic partner)\b/i.test(text) ||
+        (hasBehaviorVerb && (/\b(romantic|soulmate|pyaar se|pyar se|romántica|romantique|romantisch)\b/i.test(text) || /रोमांटिक|प्यार से/.test(text)))
+      ) {
+        changeMode('romantic');
+        setCustomPersona('');
+        customPersonaRef.current = '';
+        if (isCurrentlyMale) changeVoiceProfile('aria');
+      } else if (hasBehaviorVerb) {
+        const mEng = text.match(/\b(?:behave|act|talk|speak|respond)\s+(?:like|as)\s+(?:a|an|my)?\s*([^.!?\n]{2,60})/i);
+        const mHi = text.match(/^(.{2,45}?)\s+(?:ki tarah|ke jaise|jaisa|ban ke|ban jao|की तरह|के जैसे|बन के)/i);
+        const role = (mEng?.[1] || mHi?.[1] || '').trim().replace(/^[."']+|[."']+$/g, '');
+        if (role) {
+          setCustomPersona(role);
+          customPersonaRef.current = role;
+        }
+      }
+
+      if (/\b(girl voice|maya voice)\b/.test(lowerCmd)) {
+        changeVoiceProfile('maya');
+      } else if (/\b(lady voice|female voice|aria voice)\b/.test(lowerCmd)) {
+        changeVoiceProfile('aria');
+      } else if (/\b(man voice|male voice|andrew voice)\b/.test(lowerCmd)) {
+        changeVoiceProfile('andrew');
+      } else if (/\b(arjun voice|indian man voice)\b/.test(lowerCmd)) {
+        changeVoiceProfile('arjun');
+      } else if (/\b(open startup lab|open unified studio|open pentest|open security studio)\b/.test(lowerCmd)) {
+        navigate('/unified');
+      } else if (/\b(open gestures|hand control page)\b/.test(lowerCmd)) {
+        navigate('/gestures');
+      } else if (/\b(open operations|open ops)\b/.test(lowerCmd)) {
+        navigate('/ops');
+      }
+
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
@@ -1014,7 +1140,7 @@ export function DhiyamiPage() {
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
         { role: 'assistant', content: `I am dhiyami, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
-      const messages = [{ role: 'system', content: systemPrompt(s) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const messages = [{ role: 'system', content: systemPrompt(s, modeRef.current, adhdRef.current, customPersonaRef.current) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1024,11 +1150,19 @@ export function DhiyamiPage() {
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
         if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        const fetchDhiyamiHuman = async (): Promise<Blob | null> => {
+          try {
+            return await dhiyamiSpeech(clean, abort.signal, voiceProfileRef.current);
+          } catch (e) {
+            if ((e as Error)?.name === 'AbortError') return null;
+            return await dhiyamiSpeech(clean, abort.signal, voiceProfileRef.current).catch(() => null);
+          }
+        };
         const audio =
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
             : engine === 'dhiyami'
-              ? dhiyamiSpeech(clean, abort.signal, voiceProfileRef.current).catch(() => null)
+              ? fetchDhiyamiHuman()
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -1036,7 +1170,12 @@ export function DhiyamiPage() {
           if (runId !== runIdRef.current) return;
           if (phaseRef.current !== 'speaking') go('speaking');
           if (engine !== 'browser' && blob) await playKokoro(blob, runId);
-          else await playBrowser(clean, runId);
+          else if (engine === 'browser') await playBrowser(clean, runId);
+          else {
+            const v = pickBrowserVoice(s.browserVoice, voiceProfileRef.current);
+            // Avoid falling back to Linux robotic espeak-ng unless a real non-espeak voice exists
+            if (v && !/espeak/i.test(v.name)) await playBrowser(clean, runId);
+          }
         });
       };
 
@@ -1049,14 +1188,14 @@ export function DhiyamiPage() {
           ? [[`${hub()}/v1/chat/completions`, { ...body, model: LOCAL_MODEL }, authHeaders()]] // /omni is the PC's dev proxy only
           : s.model === LOCAL_MODEL
             ? [['/v1/chat/completions', body, authHeaders()]]
-            : [
-              // reasoning_effort none: Nemotron otherwise "thinks" silently first
-              // (~1.7s vs 0.6s to first word); every combo model accepts it.
-              ['/omni/v1/chat/completions', {
-                ...body, model: import.meta.env.VITE_DHIYAMI_CLOUD_MODEL || 'dhiyami-free', reasoning_effort: 'none' }, {}],
-              // ponytail: local fallback only if the cloud fails before the first token.
-              ['/v1/chat/completions', { ...body, model: LOCAL_MODEL }, authHeaders()],
-            ];
+            : import.meta.env.VITE_DHIYAMI_OMNIROUTE === '1'
+              ? [
+                ['/omni/v1/chat/completions', {
+                  ...body, model: import.meta.env.VITE_DHIYAMI_CLOUD_MODEL || 'dhiyami-free', reasoning_effort: 'none'
+                }, {}],
+                ['/v1/chat/completions', { ...body, model: 'dhiyami-free' }, authHeaders()],
+              ]
+              : [['/v1/chat/completions', { ...body, model: 'dhiyami-free' }, authHeaders()]];
 
       if (!isSynced() && !link.cloudKey) {
         historyRef.current.pop();
@@ -1067,17 +1206,45 @@ export function DhiyamiPage() {
 
       let full = '';
       let pending = '';
+      let eagerFirstSpoken = false;
       say({ role: 'dhiyami', text: '' });
-      // Show and voice text as it arrives, one finished sentence at a time.
+      // Show and voice text as it arrives, starting right after the first natural clause.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
+        for (const m of full.matchAll(/\[\[(SET_MODE|SET_PERSONA):([^\]]+)\]\]/gi)) {
+          const kind = m[1].toUpperCase();
+          const val = m[2].trim();
+          if (kind === 'SET_MODE' && ['default', 'coder', 'aiml', 'cyber', 'research', 'friend', 'girlfriend', 'romantic'].includes(val.toLowerCase())) {
+            const nextM = val.toLowerCase() as AssistantModeId;
+            if (modeRef.current !== nextM) {
+              changeMode(nextM);
+              setCustomPersona('');
+              customPersonaRef.current = '';
+              const maleNow = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
+              if (maleNow && nextM === 'friend') changeVoiceProfile('maya');
+              else if (maleNow && (nextM === 'girlfriend' || nextM === 'romantic')) changeVoiceProfile('aria');
+            }
+          } else if (kind === 'SET_PERSONA' && val && customPersonaRef.current !== val) {
+            setCustomPersona(val);
+            customPersonaRef.current = val;
+          }
+        }
         const shown = cleanForSpeech(full, s.creator);
         spokenRef.current = shown;
         replyRef.current = cleanForSpeech(full);
         setLog((l) => [...l.slice(0, -1), { role: 'dhiyami', text: shown }]);
         let m: RegExpMatchArray | null;
+        if (!eagerFirstSpoken) {
+          const firstClause = pending.match(/^([\s\S]{20,}?[,;:—.!?…।])(\s+)/);
+          if (firstClause) {
+            eagerFirstSpoken = true;
+            speak(firstClause[1]);
+            pending = pending.slice(firstClause[0].length);
+          }
+        }
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
+          eagerFirstSpoken = true;
           speak(m[1]);
           pending = pending.slice(m[0].length);
         }
@@ -1233,11 +1400,17 @@ export function DhiyamiPage() {
       for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
-          const blob = await (s.engine === 'dhiyami'
+          let blob = await (s.engine === 'dhiyami'
             ? dhiyamiSpeech(part, undefined, voiceProfileRef.current)
             : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
+          if (!blob && s.engine === 'dhiyami') {
+            blob = await dhiyamiSpeech(part, undefined, voiceProfileRef.current).catch(() => null);
+          }
           if (blob) await playKokoro(blob, runId);
-          else await playBrowser(part, runId);
+          else {
+            const v = pickBrowserVoice(s.browserVoice, voiceProfileRef.current);
+            if (v && !/espeak/i.test(v.name)) await playBrowser(part, runId);
+          }
         } else await playBrowser(part, runId);
       }
       markSpoke();
@@ -1457,6 +1630,20 @@ export function DhiyamiPage() {
   }, [actions, navigate, onCore, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
+  useEffect(() => {
+    if (searchParams.get('handsfree') !== '1' || tourRef.current !== null) return;
+    const t = window.setTimeout(() => {
+      if (onPhone()) {
+        phoneEarsRef.current = true;
+        resume();
+      } else if (!streamRef.current) {
+        triggerWakeLogo();
+        void startMic();
+      }
+      say({ role: 'system', text: 'Hands-free voice interface active — speak naturally or say “dhiyami”.' });
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [resume, say, searchParams, startMic, triggerWakeLogo]);
   // The setup's sentences start with "dhiyami": don't answer them.
   useEffect(() => {
     if (tour !== null) {
@@ -1825,7 +2012,7 @@ export function DhiyamiPage() {
               {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
               {log.map((l, i) => (l.role !== 'system' || isIgnoredNote(l.text)) && (
                 <div key={i} className={`jv-line jv-${l.role}`}>
-                  <b>{l.role === 'user' ? 'You' : l.role === 'dhiyami' ? (voiceProfile === 'jarvis' ? 'J.A.R.V.I.S.' : 'Dhiyami') : 'System'}</b>
+                  <b>{l.role === 'user' ? 'You' : l.role === 'dhiyami' ? (voiceProfile === 'Urvashi' ? 'J.A.R.V.I.S.' : 'Dhiyami') : 'System'}</b>
                   {l.text ? (
                     l.role === 'dhiyami' ? (
                       <AnimatedReplyText
@@ -1866,15 +2053,18 @@ export function DhiyamiPage() {
             <span className="jv-dot" />
             {statusText}
           </div>
-          <JarvisWaveform phase={phase} accent={accent} className="w-[260px] max-w-full h-[38px] opacity-90" />
+          <UrvashiWaveform phase={phase} accent={accent} className="w-[260px] max-w-full h-[38px] opacity-90" />
           <ToolExecutionRibbon tools={activeTools} accent={accent} />
-          <JarvisModeStrip
+          <UrvashiModeStrip
             mode={assistantMode}
             voiceProfile={voiceProfile}
+            customVoiceLabel={customVoiceLabel}
+            clones={voiceClones}
             soundCues={soundCues}
             onModeChange={changeMode}
             onVoiceChange={changeVoiceProfile}
             onToggleCues={toggleSoundCues}
+            onOpenVoiceStudio={() => setShowVoiceStudio(true)}
             onOpenOps={() => {
               shutdown();
               navigate('/ops');
@@ -2165,6 +2355,17 @@ export function DhiyamiPage() {
       )}
 
       {tour !== null && <DhiyamiTour key={tour} start={tour} onClose={closeTour} />}
+      <VoiceStudioModal
+        open={showVoiceStudio}
+        activeVoiceProfile={voiceProfile}
+        customVoiceLabel={customVoiceLabel}
+        onClose={() => setShowVoiceStudio(false)}
+        onActivated={(nextProf, nextLbl, nextClones) => {
+          setVoiceProfile(nextProf);
+          if (nextLbl !== undefined) setCustomVoiceLabel(nextLbl);
+          if (nextClones) setVoiceClones(nextClones);
+        }}
+      />
       {showSettings && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
           <aside className="jv-drawer" role="dialog" aria-label="dhiyami settings" onClick={(e) => e.stopPropagation()}>
@@ -2236,207 +2437,223 @@ export function DhiyamiPage() {
             <label>
               Voice engine
               <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="dhiyami">Dhiyami (deep, metallic)</option>
-              <option value="browser">Instant (browser neural voices)</option>
-              <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
-            </select>
-          </label>
-
-          {settings.engine === 'browser' ? (
-            <label>
-              Voice
-              <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
-                <option value="">Auto (best British voice)</option>
-                {voices
-                  .filter((v) => /^en/i.test(v.lang))
-                  .map((v) => (
-                    <option key={v.name} value={v.name}>
-                      {v.name.replace(/^Microsoft /, '')} · {v.lang}
-                    </option>
-                  ))}
+                <option value="dhiyami">Dhiyami Neural (Human, Internet IDs &amp; Voice Clones)</option>
+                <option value="browser">Instant (browser neural voices)</option>
+                <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
               </select>
             </label>
-          ) : (
-            <label>
-              Voice
-              <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
-                {KOKORO_VOICES.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
 
-          <label>
-            Speaking speed <output>{settings.rate.toFixed(2)}×</output>
-            <input type="range" min="0.7" max="1.5" step="0.05" value={settings.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
-          </label>
-
-          <label>
-            Replies
-            <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
-              <option value="short">Short and snappy</option>
-              <option value="detailed">Detailed</option>
-            </select>
-          </label>
-
-          <label>
-            dhiyami calls you
-            <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
-          </label>
-
-          <label>
-            Created by (stays on this PC)
-            <input value={settings.creator} onChange={(e) => update({ creator: e.target.value })} placeholder="Your name" />
-          </label>
-
-          <label>
-            Pause before dhiyami answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
-            <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
-          </label>
-
-          <label className="jv-check">
-            <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-            Interrupt dhiyami by talking over it (best with headphones)
-          </label>
-
-          <label>
-            Mic sensitivity <output>{['Noisy room', 'Low', 'Normal', 'High', 'Quiet room'][settings.sensitivity - 1]}</output>
-            <input type="range" min="1" max="5" step="1" value={settings.sensitivity} onChange={(e) => update({ sensitivity: Number(e.target.value) })} />
-          </label>
-
-          <label className="jv-check">
-            <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-            Say “dhiyami” to start (follow-ups within 30 s don’t need it)
-          </label>
-
-          <fieldset>
-            <legend>Your voice</legend>
-            <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(VOICE))}>
-              Record my voice
-            </button>
             <button
+              type="button"
               className="jv-reset"
               onClick={() => {
-                // start fresh: delete the voiceprint, then record a new one
-                void fetch(hub() + '/v1/dhiyami/voice', { method: 'DELETE', headers: authHeaders() })
-                  .catch(() => undefined)
-                  .then(() => (setShowSettings(false), setTour(VOICE)));
+                setShowSettings(false);
+                setShowVoiceStudio(true);
               }}
             >
-              Reset my voice and start fresh
+              Open Voice Studio (Internet Voice ID &amp; Clone Demo)
             </button>
-          </fieldset>
-          <fieldset>
-            <legend>Owner lock</legend>
-            <label className="jv-check">
-              <input type="checkbox" checked={locked} onChange={(e) => toggleOwner(e.target.checked)} />
-              Lock this dhiyami to me
+
+            {settings.engine === 'browser' ? (
+              <label>
+                Voice
+                <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
+                  <option value="">Auto (best British voice)</option>
+                  {voices
+                    .filter((v) => /^en/i.test(v.lang))
+                    .map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.name.replace(/^Microsoft /, '')} · {v.lang}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : (
+              <label>
+                Voice
+                <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
+                  {KOKORO_VOICES.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label>
+              Speaking speed <output>{settings.rate.toFixed(2)}×</output>
+              <input type="range" min="0.7" max="1.5" step="0.05" value={settings.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
             </label>
-            <p className="jv-hint">
-              On, only this window can change or restart dhiyami. A copied build has no key, so it
-              can’t claim to be yours. Off, dhiyami runs open for anyone.
-            </p>
-          </fieldset>
-          <fieldset>
-            <legend>Phone</legend>
-            {onPhone() ? (
-              <>
-                <label>
-                  PC address (Tailscale)
-                  <input value={phoneLink.address} onChange={(e) => setPhoneLink({ ...phoneLink, address: e.target.value })} placeholder="https://my-pc.tail1234.ts.net" />
-                </label>
-                <label>
-                  Pairing key (from the PC)
-                  <input type="password" value={phoneLink.key} onChange={(e) => setPhoneLink({ ...phoneLink, key: e.target.value })} />
-                </label>
-                <label>
-                  Standalone: cloud API address
-                  <input value={phoneLink.cloudBase} onChange={(e) => setPhoneLink({ ...phoneLink, cloudBase: e.target.value })} />
-                </label>
-                <label>
-                  Standalone: cloud API key
-                  <input type="password" value={phoneLink.cloudKey} onChange={(e) => setPhoneLink({ ...phoneLink, cloudKey: e.target.value })} />
-                </label>
-                <label>
-                  Standalone: model
-                  <input value={phoneLink.cloudModel} onChange={(e) => setPhoneLink({ ...phoneLink, cloudModel: e.target.value })} />
-                </label>
-                <button className="jv-reset" onClick={() => (saveLink(phoneLink), void relink())}>
-                  Save and connect ({link === 'synced' ? 'linked' : 'not linked'})
-                </button>
-                <p className="jv-hint">Keys stay on this phone. The cloud key is used only when the PC is out of reach.</p>
-              </>
-            ) : (
-              <>
-                <button
-                  className="jv-reset"
-                  onClick={() =>
-                    void fetch('/v1/dhiyami/phone', { method: 'POST', headers: authHeaders() })
-                      .then((r) => r.json())
-                      .then((d) => setPairing({ key: d.key, address: d.address }))
-                  }
-                >
-                  Pair my phone
-                </button>
-                {pairing && (
-                  <p className="jv-hint jv-pair">
-                    PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
-                    <br />
-                    Pairing key: <code>{pairing.key}</code>
-                    <br />
-                    Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
-                  </p>
-                )}
-                <button
-                  className="jv-reset"
-                  onClick={() => void fetch('/v1/dhiyami/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
-                >
-                  Unpair all phones
-                </button>
-              </>
-            )}
-          </fieldset>
-          <fieldset>
-            <legend>Supporter</legend>
-            {supporter ? (
+
+            <label>
+              Replies
+              <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
+                <option value="short">Short and snappy</option>
+                <option value="detailed">Detailed</option>
+              </select>
+            </label>
+
+            <label>
+              dhiyami calls you
+              <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
+            </label>
+
+            <label>
+              Created by (stays on this PC)
+              <input value={settings.creator} onChange={(e) => update({ creator: e.target.value })} placeholder="Your name" />
+            </label>
+
+            <label>
+              Pause before dhiyami answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
+              <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
+            </label>
+
+            <label className="jv-check">
+              <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
+              Interrupt dhiyami by talking over it (best with headphones)
+            </label>
+
+            <label>
+              Mic sensitivity <output>{['Noisy room', 'Low', 'Normal', 'High', 'Quiet room'][settings.sensitivity - 1]}</output>
+              <input type="range" min="1" max="5" step="1" value={settings.sensitivity} onChange={(e) => update({ sensitivity: Number(e.target.value) })} />
+            </label>
+
+            <label className="jv-check">
+              <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
+              Say “dhiyami” to start (follow-ups within 30 s don’t need it)
+            </label>
+
+            <label className="jv-check">
+              <input type="checkbox" checked={adhdMode} onChange={(e) => toggleAdhdMode(e.target.checked)} />
+              Focus / ADHD concise replies (short direct answers)
+            </label>
+
+            <fieldset>
+              <legend>Your voice</legend>
+              <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(VOICE))}>
+                Record my voice
+              </button>
+              <button
+                className="jv-reset"
+                onClick={() => {
+                  // start fresh: delete the voiceprint, then record a new one
+                  void fetch(hub() + '/v1/dhiyami/voice', { method: 'DELETE', headers: authHeaders() })
+                    .catch(() => undefined)
+                    .then(() => (setShowSettings(false), setTour(VOICE)));
+                }}
+              >
+                Reset my voice and start fresh
+              </button>
+            </fieldset>
+            <fieldset>
+              <legend>Owner lock</legend>
+              <label className="jv-check">
+                <input type="checkbox" checked={locked} onChange={(e) => toggleOwner(e.target.checked)} />
+                Lock this dhiyami to me
+              </label>
               <p className="jv-hint">
-                ♥ Thank you, {supporter.who}. New features reach you first
-                {supporter.exp < '2090' ? `, until ${supporter.exp}` : ''}.
+                On, only this window can change or restart dhiyami. A copied build has no key, so it
+                can’t claim to be yours. Off, dhiyami runs open for anyone.
               </p>
-            ) : (
-              <>
-                <label>
-                  Supporter key
-                  <input
-                    value={supKey}
-                    onChange={(e) => (setSupKey(e.target.value), setSupError(''))}
-                    placeholder="PRO1...."
-                    spellCheck={false}
-                  />
-                </label>
-                <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey()}>
-                  Add key
-                </button>
+            </fieldset>
+            <fieldset>
+              <legend>Phone</legend>
+              {onPhone() ? (
+                <>
+                  <label>
+                    PC address (Tailscale)
+                    <input value={phoneLink.address} onChange={(e) => setPhoneLink({ ...phoneLink, address: e.target.value })} placeholder="https://my-pc.tail1234.ts.net" />
+                  </label>
+                  <label>
+                    Pairing key (from the PC)
+                    <input type="password" value={phoneLink.key} onChange={(e) => setPhoneLink({ ...phoneLink, key: e.target.value })} />
+                  </label>
+                  <label>
+                    Standalone: cloud API address
+                    <input value={phoneLink.cloudBase} onChange={(e) => setPhoneLink({ ...phoneLink, cloudBase: e.target.value })} />
+                  </label>
+                  <label>
+                    Standalone: cloud API key
+                    <input type="password" value={phoneLink.cloudKey} onChange={(e) => setPhoneLink({ ...phoneLink, cloudKey: e.target.value })} />
+                  </label>
+                  <label>
+                    Standalone: model
+                    <input value={phoneLink.cloudModel} onChange={(e) => setPhoneLink({ ...phoneLink, cloudModel: e.target.value })} />
+                  </label>
+                  <button className="jv-reset" onClick={() => (saveLink(phoneLink), void relink())}>
+                    Save and connect ({link === 'synced' ? 'linked' : 'not linked'})
+                  </button>
+                  <p className="jv-hint">Keys stay on this phone. The cloud key is used only when the PC is out of reach.</p>
+                </>
+              ) : (
+                <>
+                  <button
+                    className="jv-reset"
+                    onClick={() =>
+                      void fetch('/v1/dhiyami/phone', { method: 'POST', headers: authHeaders() })
+                        .then((r) => r.json())
+                        .then((d) => setPairing({ key: d.key, address: d.address }))
+                    }
+                  >
+                    Pair my phone
+                  </button>
+                  {pairing && (
+                    <p className="jv-hint jv-pair">
+                      PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
+                      <br />
+                      Pairing key: <code>{pairing.key}</code>
+                      <br />
+                      Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
+                    </p>
+                  )}
+                  <button
+                    className="jv-reset"
+                    onClick={() => void fetch('/v1/dhiyami/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
+                  >
+                    Unpair all phones
+                  </button>
+                </>
+              )}
+            </fieldset>
+            <fieldset>
+              <legend>Supporter</legend>
+              {supporter ? (
                 <p className="jv-hint">
-                  {supError ||
-                    'Supporters get new features about six weeks before everyone else. Everything else stays free.'}
+                  ♥ Thank you, {supporter.who}. New features reach you first
+                  {supporter.exp < '2090' ? `, until ${supporter.exp}` : ''}.
                 </p>
-              </>
-            )}
-          </fieldset>
-          <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
-            Replay the setup tour
-          </button>
-          <button className="jv-reset" onClick={() => update(DEFAULTS)}>
-            Reset to defaults
-          </button>
-        </aside>
+              ) : (
+                <>
+                  <label>
+                    Supporter key
+                    <input
+                      value={supKey}
+                      onChange={(e) => (setSupKey(e.target.value), setSupError(''))}
+                      placeholder="PRO1...."
+                      spellCheck={false}
+                    />
+                  </label>
+                  <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey()}>
+                    Add key
+                  </button>
+                  <p className="jv-hint">
+                    {supError ||
+                      'Supporters get new features about six weeks before everyone else. Everything else stays free.'}
+                  </p>
+                </>
+              )}
+            </fieldset>
+            <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
+              Replay the setup tour
+            </button>
+            <button className="jv-reset" onClick={() => update(DEFAULTS)}>
+              Reset to defaults
+            </button>
+          </aside>
         </div>
-  )
-}
+      )
+      }
     </div >
   );
 }

@@ -1,19 +1,6 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { Routes, Route } from 'react-router';
 import { Layout } from './components/Layout';
-import { ChatPage } from './pages/ChatPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { GetStartedPage } from './pages/GetStartedPage';
-import { AgentsPage } from './pages/AgentsPage';
-import { DataSourcesPage } from './pages/DataSourcesPage';
-import { LogsPage } from './pages/LogsPage';
-import { OperationsPage } from './pages/OperationsPage';
-import { UnifiedStudioPage } from './pages/UnifiedStudioPage';
-import { GesturesPage } from './pages/GesturesPage';
-import BiometricAuthPage from './pages/BiometricAuthPage';
-import { HandBackgroundPage } from './pages/HandBackgroundPage';
-import { DhiyamiPage } from './pages/DhiyamiPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
@@ -23,6 +10,21 @@ import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
+
+// Lazy-load page routes for faster initial boot across desktop and mobile
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const GetStartedPage = lazy(() => import('./pages/GetStartedPage').then((m) => ({ default: m.GetStartedPage })));
+const AgentsPage = lazy(() => import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })));
+const DataSourcesPage = lazy(() => import('./pages/DataSourcesPage').then((m) => ({ default: m.DataSourcesPage })));
+const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
+const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })));
+const UnifiedStudioPage = lazy(() => import('./pages/UnifiedStudioPage').then((m) => ({ default: m.UnifiedStudioPage })));
+const GesturesPage = lazy(() => import('./pages/GesturesPage').then((m) => ({ default: m.GesturesPage })));
+const BiometricAuthPage = lazy(() => import('./pages/BiometricAuthPage'));
+const HandBackgroundPage = lazy(() => import('./pages/HandBackgroundPage').then((m) => ({ default: m.HandBackgroundPage })));
+const DhiyamiPage = lazy(() => import('./pages/DhiyamiPage').then((m) => ({ default: m.DhiyamiPage })));
 
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());
@@ -281,24 +283,32 @@ export default function App() {
   return (
     <>
       <UpdateChecker />
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<ChatPage />} />
-          <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="ops" element={<OperationsPage />} />
-          <Route path="unified" element={<UnifiedStudioPage />} />
-          <Route path="gestures" element={<GesturesPage />} />
-          <Route path="auth" element={<BiometricAuthPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="get-started" element={<GetStartedPage />} />
-          <Route path="data-sources" element={<DataSourcesPage />} />
-          <Route path="agents" element={<AgentsPage />} />
-          <Route path="logs" element={<LogsPage />} />
-        </Route>
-        {/* Full-screen, outside the sidebar layout. */}
-        <Route path="dhiyami" element={<DhiyamiPage />} />
-        <Route path="hand-bg" element={<HandBackgroundPage />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <div className="flex h-screen w-screen items-center justify-center bg-[#060911] text-slate-300 text-sm">
+            <span className="animate-pulse tracking-wide">Loading Dhiyami…</span>
+          </div>
+        }
+      >
+        <Routes>
+          <Route element={<Layout />}>
+            <Route index element={<ChatPage />} />
+            <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="ops" element={<OperationsPage />} />
+            <Route path="unified" element={<UnifiedStudioPage />} />
+            <Route path="gestures" element={<GesturesPage />} />
+            <Route path="auth" element={<BiometricAuthPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="get-started" element={<GetStartedPage />} />
+            <Route path="data-sources" element={<DataSourcesPage />} />
+            <Route path="agents" element={<AgentsPage />} />
+            <Route path="logs" element={<LogsPage />} />
+          </Route>
+          {/* Full-screen, outside the sidebar layout. */}
+          <Route path="dhiyami" element={<DhiyamiPage />} />
+          <Route path="hand-bg" element={<HandBackgroundPage />} />
+        </Routes>
+      </Suspense>
       <Toaster position="bottom-right" />
       {commandPaletteOpen && <CommandPalette />}
       {optInModalOpen && (

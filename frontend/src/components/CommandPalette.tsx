@@ -352,7 +352,7 @@ export function CommandPalette() {
           <span className="h-3 w-px mx-0.5" style={{ background: 'var(--color-border)' }} />
           {(
             [
-              ['default', 'JARVIS', Sparkles],
+              ['default', 'Urvashi', Sparkles],
               ['coder', 'Coder', Code2],
               ['aiml', 'AI/ML', BrainCircuit],
               ['cyber', 'Cyber', ShieldCheck],

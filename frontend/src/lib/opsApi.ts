@@ -1,7 +1,41 @@
 import { authHeaders, getBase } from './api';
 
-export type AssistantModeId = 'default' | 'coder' | 'aiml' | 'cyber' | 'research';
-export type VoiceProfileId = 'jarvis' | 'dhiyami' | 'clean';
+export type AssistantModeId = 'default' | 'coder' | 'aiml' | 'cyber' | 'research' | 'friend' | 'girlfriend' | 'romantic';
+export type VoiceProfileId =
+  | 'aria'
+  | 'maya'
+  | 'ana'
+  | 'kavya'
+  | 'dhiyami'
+  | 'clean'
+  | 'andrew'
+  | 'arjun'
+  | 'Urvashi'
+  | 'custom'
+  | `clone:${string}`;
+
+export interface InternetVoiceItem {
+  voiceId: string;
+  provider: string;
+  label: string;
+  gender: string;
+  locale: string;
+  style: string;
+  requiresKey?: boolean;
+}
+
+export interface ClonedVoiceMeta {
+  id: string;
+  name: string;
+  backend: string;
+  remoteVoiceId?: string;
+  baseVoiceId: string;
+  gender: string;
+  f0Hz: number;
+  pitchRatio: number;
+  durationSec: number;
+  createdAt: number;
+}
 
 export interface ModeMeta {
   id: AssistantModeId;
@@ -85,6 +119,7 @@ export interface CatalogTool {
   description: string;
   source: string;
   category: string;
+  group?: string;
   type?: string;
   risk: string;
   enabled: boolean;
@@ -165,6 +200,8 @@ export interface SwarmAgent {
   id: string;
   name: string;
   role: string;
+  category?: 'cyber' | 'aiml' | 'core';
+  group?: string;
   accent: string;
   topology: 'globe' | 'shield' | 'neural' | 'torus' | 'constellation';
   builtin: boolean;
@@ -173,10 +210,71 @@ export interface SwarmAgent {
   tools: string[];
 }
 
+export interface SwarmGroup {
+  id: string;
+  label: string;
+  category: 'cyber' | 'aiml' | 'core';
+  accent: string;
+  description: string;
+  count: number;
+  agent_ids: string[];
+}
+
+export interface SwarmReportAgentEntry {
+  task_id: string;
+  agent_id: string;
+  agent_name: string;
+  role: string;
+  category: string;
+  group: string;
+  status: string;
+  ok: boolean | null;
+  elapsed_ms: number | null;
+  model_used: string;
+  tool: string | null;
+  findings_count: number;
+  severity: string;
+  highlights: string[];
+  response: string;
+}
+
+export interface SwarmReportGroup {
+  category: string;
+  category_label: string;
+  group: string;
+  agent_count: number;
+  tool_runs: number;
+  findings_count: number;
+  agents: SwarmReportAgentEntry[];
+}
+
+export interface SwarmReport {
+  ok: boolean;
+  mission_id: string;
+  mission_name: string;
+  created_iso: string;
+  target: string;
+  summary: {
+    total_tasks: number;
+    completed: number;
+    running: number;
+    failed: number;
+    tools_executed: number;
+    total_findings: number;
+    severity_breakdown: Record<string, number>;
+    groups_count: number;
+  };
+  coordinator_summary: string;
+  groups: SwarmReportGroup[];
+  markdown: string;
+}
+
 export interface SwarmTask {
   id: string;
   mission_id: string;
   agent_id: string;
+  category?: string;
+  group?: string;
   tool: string;
   label: string;
   topology: 'idle' | 'globe' | 'shield' | 'neural' | 'torus' | 'constellation' | 'alert';
@@ -184,6 +282,9 @@ export interface SwarmTask {
   ok: boolean | null;
   elapsed_ms: number | null;
   model_used?: string;
+  findings_count?: number;
+  severity?: string;
+  highlights?: string[];
   result: Record<string, unknown> | null;
 }
 
@@ -194,12 +295,35 @@ export interface SwarmMissionPreset {
   tasks: Array<{ agent_id: string; tool: string; label: string; args: Record<string, unknown> }>;
 }
 
+export interface ProdTelemetry {
+  ok: boolean;
+  latency: {
+    global_p50_ms: number;
+    global_p95_ms: number;
+    global_p99_ms: number;
+    routes: Array<{ route: string; count: number; errors: number; p50_ms: number; p95_ms: number; p99_ms: number }>;
+    recent_errors: Array<{ trace_id: string; route: string; error: string; ts: string }>;
+  };
+  cache: { backend: string; entries: number; hits: number; misses: number; hit_rate: number };
+  db_pool: { pool_size: number; idle_connections: number; total_checkouts: number; wal_enabled: boolean };
+  circuits: Record<string, { state: string; failures: number; retry_in_s: number }>;
+  feature_flags: Record<string, boolean>;
+  backups: Array<{ file: string; bytes: number; mtime: number }>;
+  jobs: Array<{ id: string; kind: string; status: string; attempts: number }>;
+}
+
 export interface SwarmState {
   agents: SwarmAgent[];
+  groups?: SwarmGroup[];
+  tools_summary?: {
+    cyber_tools: number;
+    aiml_tools: number;
+    total_specialized: number;
+  };
   presets: SwarmMissionPreset[];
   active_count: number;
   tasks: SwarmTask[];
-  missions: Array<{ id: string; name: string; created_iso: string; task_ids: string[] }>;
+  missions: Array<{ id: string; name: string; created_iso: string; target?: string; groups?: string[]; task_ids: string[] }>;
 }
 
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -310,12 +434,31 @@ export const opsApi = {
   launchAiSwarm: (payload: {
     goal: string;
     agent_ids: string[];
+    target?: string;
     include_synthesis?: boolean;
     run_tools?: boolean;
   }) =>
     reqJson<{ ok: boolean; mission: { id: string; name: string }; task_ids: string[] }>(
       '/v1/ops/agents/swarm',
       { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  launchGroupSwarm: (payload: {
+    goal: string;
+    groups?: string[];
+    category?: string;
+    target?: string;
+    include_synthesis?: boolean;
+    run_tools?: boolean;
+  }) =>
+    reqJson<{ ok: boolean; mission: { id: string; name: string }; task_ids: string[] }>(
+      '/v1/ops/agents/group-run',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  getSwarmReport: (missionId = 'latest') =>
+    reqJson<SwarmReport>(`/v1/ops/agents/report/${encodeURIComponent(missionId)}`),
+  listSwarmReports: () =>
+    reqJson<{ count: number; reports: Array<{ mission_id: string; mission_name: string; created_iso: string; target: string; summary: SwarmReport['summary'] }> }>(
+      '/v1/ops/agents/reports',
     ),
   dispatchSwarm: (missionName: string, tasks: Array<{ agent_id: string; tool: string; label?: string; args?: Record<string, unknown> }>) =>
     reqJson<{ ok: boolean; mission: { id: string; name: string }; task_ids: string[] }>(
@@ -380,4 +523,20 @@ export const opsApi = {
       body: JSON.stringify(payload),
     }),
   actions: (limit = 50) => reqJson<{ actions: ActionEntry[] }>(`/v1/ops/actions?limit=${limit}`),
+  getTelemetry: () => reqJson<ProdTelemetry>('/v1/ops/telemetry'),
+  setFeatureFlag: (flag: string, enabled: boolean) =>
+    reqJson<{ ok: boolean; flags: Record<string, boolean> }>('/v1/ops/feature-flags', {
+      method: 'POST',
+      body: JSON.stringify({ flag, enabled }),
+    }),
+  createBackup: () =>
+    reqJson<{ ok: boolean; backup_file: string; compressed_bytes: number; sha256: string }>(
+      '/v1/ops/backups/create',
+      { method: 'POST', body: '{}' },
+    ),
+  enqueueJob: (kind: string, payload?: Record<string, unknown>) =>
+    reqJson<{ ok: boolean; job: { id: string; kind: string; status: string } }>('/v1/ops/jobs/enqueue', {
+      method: 'POST',
+      body: JSON.stringify({ kind, payload: payload || {} }),
+    }),
 };
