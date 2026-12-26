@@ -5,9 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>dhiyami · Sentinel Mode</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 12px/1.2 "Segoe UI", system-ui, sans-serif; color: #ffb3a8; }
+  html, body { margin: 0; height: 100%; background: #030102; overflow: hidden; font: 12px/1.2 "Segoe UI", system-ui, sans-serif; color: #ffb3a8; }
   #stage { position: fixed; inset: 0; display: grid; place-items: center; }
   canvas { display: block; background: #030102; }
+  #sentinel-fallback { position: fixed; inset: 0; z-index: 2; background: #030102; }
+  #sentinel-fallback canvas { width: 100%; height: 100%; display: block; }
+  #sentinel-fb-badge {
+    position: fixed; left: 14px; bottom: 14px; z-index: 3;
+    padding: 4px 10px; border-radius: 999px;
+    font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: .1em; text-transform: uppercase;
+    color: rgba(255, 190, 175, .78);
+    background: rgba(28, 4, 9, .58);
+    border: 1px solid rgba(255, 45, 70, .28);
+    backdrop-filter: blur(6px);
+    pointer-events: auto;
+    max-width: min(460px, 70vw);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
 </style>
 <script type="importmap">
 { "imports": {
@@ -18,6 +33,448 @@
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas></div>
+
+<script>
+// Standalone Canvas 2D Sentinel hologram: runs without Three.js/WebGL so if the CDN module is
+// blocked or WebGL loses its context, the page still renders the crimson particle humanoid,
+// ridged mountains, amber lightning rivers, gold neural plexus, and dust layers.
+(() => {
+  const ALIAS = { listen: 'listening', think: 'thinking', speak: 'speaking', talk: 'speaking', talking: 'speaking', rest: 'idle', standby: 'idle' };
+  const STATES = new Set(['idle', 'listening', 'thinking', 'speaking']);
+  const okParent = (o) => {
+    try {
+      const u = new URL(o);
+      const h = u.hostname;
+      return (h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1') && u.port === location.port;
+    } catch { return false; }
+  };
+  let curState = 'idle';
+  let wrap = null, cv = null, ctx = null, raf = 0, running = false, w = 0, h = 0, t0 = 0;
+  let sceneData = null;
+
+  function prng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function smooth(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+  function terrainH(x, z) {
+    const s = Math.sin(x * 1.15 + z * 0.45) * 0.42 + Math.cos(x * 2.1 - z * 0.9) * 0.24 + Math.sin(x * 3.7 + z * 1.6) * 0.12;
+    const ridge = 1 - Math.abs(Math.sin(x * 0.95 - z * 0.32) * 0.72 + Math.cos(x * 1.7 + z * 0.6) * 0.28);
+    const rise = smooth(0.55, 4.6, Math.abs(x));
+    const back = smooth(0.8, -9.5, z);
+    return (s * 0.45 + ridge * 1.55) * (0.28 + 0.95 * rise) * (0.5 + 0.75 * back) - 0.55;
+  }
+
+  function buildData() {
+    const r = prng(2026);
+    // 1. Humanoid particle bust (head + neck + shoulders + chest) in normalized bust coords
+    const bust = [];
+    // Head ovoid with subtle cranial taper and chin
+    for (let ring = 0; ring < 34; ring++) {
+      const v = ring / 33; // 0 = chin (-0.9), 1 = crown (+0.98)
+      const y = -0.9 + v * 1.88;
+      const lat = (v - 0.5) * Math.PI;
+      const base = Math.cos(lat);
+      const jawTaper = v < 0.38 ? 0.62 + 0.38 * smooth(0, 0.38, v) : 1.0 - 0.06 * smooth(0.6, 1.0, v);
+      const rx = 0.62 * Math.pow(Math.max(0.01, base), 0.78) * jawTaper;
+      const rz = 0.72 * Math.pow(Math.max(0.01, base), 0.82) * (v < 0.35 ? 0.85 + 0.15 * smooth(0, 0.35, v) : 1);
+      const count = Math.max(12, Math.round(78 * Math.max(0.18, base)));
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + ring * 0.04;
+        const x = Math.sin(a) * rx;
+        const z = Math.cos(a) * rz;
+        if (z < -0.58) continue;
+        bust.push({ x, y, z, head: 1, face: z > 0.12 ? z : 0, ring, seed: r(), coreDist: Math.hypot(x * 0.9, (y + 0.06) * 0.82) });
+      }
+    }
+    // Fine vertical meridian shimmer dots across the face
+    for (let i = 0; i < 650; i++) {
+      const a = (r() - 0.5) * Math.PI * 1.15;
+      const v = 0.04 + r() * 0.93;
+      const y = -0.9 + v * 1.88;
+      const base = Math.cos((v - 0.5) * Math.PI);
+      const jawTaper = v < 0.38 ? 0.62 + 0.38 * smooth(0, 0.38, v) : 1.0;
+      const x = Math.sin(a) * 0.62 * Math.pow(Math.max(0.02, base), 0.78) * jawTaper;
+      const z = Math.cos(a) * 0.72 * Math.pow(Math.max(0.02, base), 0.82);
+      bust.push({ x, y, z, head: 1, face: Math.max(0, z), ring: -1, seed: r(), coreDist: Math.hypot(x * 0.9, (y + 0.06) * 0.82) });
+    }
+    // Neck (y -0.88 down to -1.52)
+    for (let ring = 0; ring < 14; ring++) {
+      const v = ring / 13;
+      const y = -0.88 - v * 0.64;
+      const hw = 0.34 - 0.03 * Math.sin(v * Math.PI) + 0.08 * v * v;
+      const hd = 0.31 + 0.05 * v;
+      const wHead = smooth(-1.45, -0.82, y);
+      for (let i = 0; i < 42; i++) {
+        const a = (i / 42) * Math.PI * 2;
+        const x = Math.sin(a) * hw;
+        const z = Math.cos(a) * hd;
+        if (z < -0.25) continue;
+        bust.push({ x, y, z, head: wHead, face: 0, ring: -2, seed: r(), coreDist: 9 });
+      }
+    }
+    // Shoulders & chest (y -1.48 down to -2.75)
+    for (let ring = 0; ring < 22; ring++) {
+      const v = ring / 21;
+      const y = -1.48 - v * 1.28;
+      const span = 0.42 + 1.85 * Math.pow(v, 0.56);
+      const depth = 0.34 + 0.24 * v;
+      const count = 48 + Math.round(v * 68);
+      for (let i = 0; i < count; i++) {
+        const u = (i / (count - 1)) * 2 - 1;
+        const x = u * span;
+        const arch = Math.sqrt(Math.max(0, 1 - u * u));
+        const z = depth * arch;
+        const drop = 0.32 * u * u * (0.45 + 0.55 * (1 - v));
+        bust.push({ x, y: y - drop, z, head: 0, face: 0, ring: -3, seed: r(), coreDist: 9 });
+      }
+    }
+
+    // 2. Gold neural synapses radiating across face core & throat
+    const synNodes = [];
+    for (let i = 0; i < 46; i++) {
+      const ang = r() * Math.PI * 2;
+      const rad = 0.04 + Math.pow(r(), 0.72) * 0.48;
+      synNodes.push({ x: Math.cos(ang) * rad * 0.88, y: -0.04 + Math.sin(ang) * rad * 1.05, z: 0.72 - rad * 0.26, phase: r() * Math.PI * 2 });
+    }
+    const synEdges = [];
+    for (let i = 0; i < synNodes.length; i++) {
+      for (let j = i + 1; j < synNodes.length; j++) {
+        const d = Math.hypot(synNodes[i].x - synNodes[j].x, synNodes[i].y - synNodes[j].y);
+        if (d < 0.24 && r() < 0.55) synEdges.push([i, j, r()]);
+      }
+    }
+    // Chest-to-jaw vein strands
+    const veins = [];
+    for (let s = 0; s < 10; s++) {
+      const side = (s / 9) * 2 - 1;
+      const pts = [];
+      for (let k = 0; k <= 12; k++) {
+        const u = k / 12;
+        const x = side * (0.04 + 0.42 * Math.sin(u * Math.PI * 0.9)) + Math.sin(u * 9 + s) * 0.03;
+        const y = -2.28 + u * 2.05;
+        const z = 0.42 + 0.26 * u;
+        pts.push({ x, y, z, head: smooth(-1.45, -0.78, y) });
+      }
+      veins.push({ pts, seed: r() });
+    }
+
+    // 3. Ridged crimson mountain ranges (left & right) + amber lightning rivers
+    const ridges = [];
+    const rivers = [];
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 20; row++) {
+        const z = -9.5 + row * 0.58;
+        const pts = [];
+        for (let col = 0; col <= 44; col++) {
+          const x = side * (0.45 + (col / 44) * 7.2);
+          const y = terrainH(x, z);
+          pts.push([x, y, z]);
+        }
+        ridges.push(pts);
+      }
+      for (let rv = 0; rv < 12; rv++) {
+        const pts = [];
+        let x = side * (0.9 + r() * 4.8);
+        let z = -8.2 + r() * 3.0;
+        for (let k = 0; k < 20; k++) {
+          pts.push([x, terrainH(x, z) + 0.03, z]);
+          z += 0.36 + r() * 0.14;
+          x += side * (r() - 0.35) * 0.48;
+          if (Math.abs(x) < 0.7 || z > 1.5) break;
+        }
+        if (pts.length > 5) rivers.push({ pts, seed: r() });
+      }
+    }
+
+    // 4. Drifting crimson & gold dust motes
+    const dust = [];
+    for (let i = 0; i < 240; i++) {
+      dust.push({
+        x: r(), y: r(),
+        size: 0.7 + r() * 2.1,
+        speed: 0.008 + r() * 0.025,
+        phase: r() * Math.PI * 2,
+        gold: r() > 0.74,
+        fg: r() > 0.82,
+      });
+    }
+    return { bust, synNodes, synEdges, veins, ridges, rivers, dust };
+  }
+
+  function resize() {
+    if (!cv || !ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    w = innerWidth; h = innerHeight;
+    cv.width = Math.max(1, Math.floor(w * dpr));
+    cv.height = Math.max(1, Math.floor(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function proj(x, y, z, scale, cx, cy) {
+    const camZ = 6.2;
+    const p = camZ / Math.max(1.2, camZ - z);
+    return [cx + x * p * scale, cy - y * p * scale, p];
+  }
+
+  function render(now) {
+    if (!running || !ctx || !sceneData) return;
+    raf = requestAnimationFrame(render);
+    const t = (now - t0) / 1000;
+    const s = curState;
+    const breath = Math.sin(t * 1.36) * (s === 'idle' ? 1 : 0.6);
+    const speakPulse = s === 'speaking' ? 0.55 + 0.45 * Math.abs(Math.sin(t * 9.5) * Math.sin(t * 3.7 + 0.6)) : 0;
+    const thinkPulse = s === 'thinking' ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.2)) : 0;
+    const listenPulse = s === 'listening' ? 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.1)) : 0;
+    const yaw = s === 'thinking' ? 0.14 + 0.03 * Math.sin(t * 1.8) : s === 'listening' ? 0.07 * Math.sin(t * 0.9) : 0.04 * Math.sin(t * 0.35);
+    const pitch = s === 'listening' ? 0.04 * Math.sin(t * 1.4) : 0.02 * Math.sin(t * 0.5);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+    const cx = w * 0.5, baseY = h * 0.46;
+    const scale = Math.min(w * 0.24, h * 0.26);
+
+    // Background radial crimson atmosphere
+    const bg = ctx.createRadialGradient(cx, h * 0.38, 12, cx, h * 0.48, Math.max(w, h) * 0.72);
+    bg.addColorStop(0, '#4f0b18');
+    bg.addColorStop(0.38, '#26040d');
+    bg.addColorStop(0.76, '#0d0104');
+    bg.addColorStop(1, '#030102');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Ridged crimson mountain ranges
+    const mScale = Math.min(w / 10.5, h / 5.4);
+    const mCy = h * 0.66;
+    ctx.globalCompositeOperation = 'lighter';
+    for (let r = 0; r < sceneData.ridges.length; r++) {
+      const pts = sceneData.ridges[r];
+      const depth = r % 20;
+      const alpha = 0.06 + 0.18 * (depth / 19);
+      ctx.strokeStyle = `rgba(215, 22, 52, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 0.8 + (depth / 19) * 0.7;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const [x, y, z] = pts[i];
+        const [sx2, sy2] = proj(x + yaw * 0.8, y + 0.3, z * 0.55, mScale, cx, mCy);
+        if (i === 0) ctx.moveTo(sx2, sy2);
+        else ctx.lineTo(sx2, sy2);
+      }
+      ctx.stroke();
+    }
+
+    // Branching amber lightning rivers across the valleys
+    for (const rv of sceneData.rivers) {
+      const shimmer = 0.55 + 0.45 * Math.sin(t * 2.4 + rv.seed * 20);
+      ctx.strokeStyle = `rgba(255, 168, 38, ${(0.24 + 0.28 * shimmer).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      const headIdx = (t * 2.8 + rv.seed * 18) % rv.pts.length;
+      for (let i = 0; i < rv.pts.length; i++) {
+        const [x, y, z] = rv.pts[i];
+        const [sx2, sy2] = proj(x + yaw * 0.8, y + 0.3, z * 0.55, mScale, cx, mCy);
+        if (i === 0) ctx.moveTo(sx2, sy2);
+        else ctx.lineTo(sx2, sy2);
+      }
+      ctx.stroke();
+      // Traveling amber spark node on each river
+      const k = Math.min(rv.pts.length - 1, Math.floor(headIdx));
+      const [rx, ry, rz] = rv.pts[k];
+      const [nx, ny] = proj(rx + yaw * 0.8, ry + 0.3, rz * 0.55, mScale, cx, mCy);
+      ctx.fillStyle = `rgba(255, 224, 120, ${(0.55 + 0.4 * shimmer).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(nx, ny, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Listening radar rings
+    if (listenPulse > 0.01) {
+      ctx.strokeStyle = `rgba(255, 70, 88, ${(0.18 * listenPulse).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 3; k++) {
+        const rad = scale * (0.95 + k * 0.24 + ((t * 0.35 + k * 0.33) % 1) * 0.22);
+        ctx.beginPath(); ctx.arc(cx, baseY + 0.08 * scale, rad, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Soft occlusion silhouette behind the particle bust so mountains recede cleanly
+    ctx.globalCompositeOperation = 'source-over';
+    const sil = ctx.createRadialGradient(cx, baseY + 0.1 * scale, scale * 0.1, cx, baseY + 0.5 * scale, scale * 1.4);
+    sil.addColorStop(0, 'rgba(18, 2, 6, 0.88)');
+    sil.addColorStop(0.55, 'rgba(12, 2, 5, 0.65)');
+    sil.addColorStop(1, 'rgba(12, 2, 5, 0)');
+    ctx.fillStyle = sil;
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY + 0.04 * scale, scale * 0.78, scale * 1.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotate helper for bust points (head turns/nods around pivot y=-1.15)
+    const transform = (pt) => {
+      const py = pt.y + 1.15;
+      const rx = pt.x * cy + pt.z * sy;
+      const rz0 = -pt.x * sy + pt.z * cy;
+      const ry = py * cp - rz0 * sp;
+      const rz = py * sp + rz0 * cp;
+      const wH = pt.head;
+      return [
+        pt.x + (rx - pt.x) * wH,
+        pt.y + ((ry - 1.15) - pt.y) * wH + (1 - wH) * breath * 0.025,
+        pt.z + (rz - pt.z) * wH,
+      ];
+    };
+
+    // Humanoid crimson particle bust
+    ctx.globalCompositeOperation = 'lighter';
+    const energy = Math.max(speakPulse, thinkPulse * 0.8, listenPulse * 0.5);
+    for (let i = 0; i < sceneData.bust.length; i++) {
+      const pt = sceneData.bust[i];
+      const [x, y, z] = transform(pt);
+      const [sx2, sy2, p] = proj(x, y, z, scale, cx, baseY);
+      const rim = smooth(0.15, 0.75, Math.abs(pt.x) / Math.max(0.32, 0.65 + (pt.y < -1.4 ? 1.0 : 0)));
+      const hot = pt.coreDist < 0.52 ? (1 - pt.coreDist / 0.52) * (0.45 + 0.55 * energy) : 0;
+      const ripple = pt.face > 0.15 ? 0.12 * Math.sin(pt.coreDist * 22 - t * (3.2 + speakPulse * 10)) * (0.35 + energy) : 0;
+      const b = Math.min(1, 0.24 + 0.42 * smooth(-0.35, 0.75, pt.z) + 0.35 * rim + hot * 0.7 + ripple);
+      if (hot > 0.22) {
+        ctx.fillStyle = `rgba(255, ${Math.round(115 + 115 * hot)}, ${Math.round(28 + 120 * hot)}, ${(b * 0.88).toFixed(2)})`;
+      } else {
+        ctx.fillStyle = `rgba(255, ${Math.round(28 + 26 * rim)}, ${Math.round(48 + 18 * rim)}, ${(b * 0.78).toFixed(2)})`;
+      }
+      const sz = (1.1 + 0.8 * p + hot * 1.1) * (pt.ring >= 0 ? 1.0 : 0.78);
+      ctx.fillRect(sx2 - sz * 0.5, sy2 - sz * 0.5, sz, sz);
+    }
+
+    // Chest-to-jaw veins pulsing upward during thinking
+    for (const v of sceneData.veins) {
+      const surge = (t * (s === 'thinking' ? 1.8 : 0.55) + v.seed * 6) % 1;
+      ctx.strokeStyle = `rgba(255, ${s === 'thinking' ? 195 : 140}, 45, ${(s === 'thinking' ? 0.55 : 0.26).toFixed(2)})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      for (let i = 0; i < v.pts.length; i++) {
+        const [x, y, z] = transform(v.pts[i]);
+        const [sx2, sy2] = proj(x, y, z, scale, cx, baseY);
+        if (i === 0) ctx.moveTo(sx2, sy2);
+        else ctx.lineTo(sx2, sy2);
+      }
+      ctx.stroke();
+      const k = Math.min(v.pts.length - 1, Math.floor(surge * v.pts.length));
+      const [px, py, pz] = transform(v.pts[k]);
+      const [nx, ny] = proj(px, py, pz, scale, cx, baseY);
+      ctx.fillStyle = 'rgba(255, 232, 140, 0.85)';
+      ctx.beginPath(); ctx.arc(nx, ny, 1.8, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Gold neural synapse plexus across face core
+    const projNodes = sceneData.synNodes.map((n) => {
+      const [x, y, z] = transform({ x: n.x, y: n.y, z: n.z, head: 1 });
+      return proj(x, y, z, scale, cx, baseY);
+    });
+    for (const [i, j, sd] of sceneData.synEdges) {
+      const glow = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * (2.6 + energy * 6) + sd * 24));
+      ctx.strokeStyle = `rgba(255, 185, 52, ${(glow * (0.45 + 0.45 * energy)).toFixed(3)})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(projNodes[i][0], projNodes[i][1]);
+      ctx.lineTo(projNodes[j][0], projNodes[j][1]);
+      ctx.stroke();
+    }
+    for (let i = 0; i < projNodes.length; i++) {
+      const [nx, ny] = projNodes[i];
+      const g = 0.5 + 0.5 * Math.sin(t * 4.2 + sceneData.synNodes[i].phase);
+      ctx.fillStyle = `rgba(255, 232, 155, ${(0.35 + 0.5 * g * (0.5 + energy)).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(nx, ny, 1.1 + g * 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Glowing face speech core & chest node
+    const [fcx, fcy] = proj(...transform({ x: 0, y: -0.05, z: 0.78, head: 1 }), scale, cx, baseY);
+    const coreRad = scale * (0.36 + 0.14 * energy + 0.04 * breath);
+    const coreG = ctx.createRadialGradient(fcx, fcy, 2, fcx, fcy, coreRad);
+    coreG.addColorStop(0, `rgba(255, 248, 205, ${(0.72 + 0.25 * energy).toFixed(2)})`);
+    coreG.addColorStop(0.22, `rgba(255, 165, 24, ${(0.48 + 0.3 * energy).toFixed(2)})`);
+    coreG.addColorStop(0.55, `rgba(255, 42, 18, ${(0.22 + 0.18 * energy).toFixed(2)})`);
+    coreG.addColorStop(1, 'rgba(255, 0, 24, 0)');
+    ctx.fillStyle = coreG;
+    ctx.beginPath(); ctx.arc(fcx, fcy, coreRad, 0, Math.PI * 2); ctx.fill();
+
+    const [ncx, ncy] = proj(...transform({ x: 0, y: -1.78, z: 0.42, head: 0.1 }), scale, cx, baseY);
+    const nodeRad = scale * (0.22 + 0.09 * thinkPulse + 0.03 * breath);
+    const nodeG = ctx.createRadialGradient(ncx, ncy, 1, ncx, ncy, nodeRad);
+    nodeG.addColorStop(0, 'rgba(255, 232, 150, 0.75)');
+    nodeG.addColorStop(0.35, 'rgba(255, 140, 24, 0.32)');
+    nodeG.addColorStop(1, 'rgba(255, 20, 40, 0)');
+    ctx.fillStyle = nodeG;
+    ctx.beginPath(); ctx.arc(ncx, ncy, nodeRad, 0, Math.PI * 2); ctx.fill();
+
+    // Floating foreground / background dust
+    for (const d of sceneData.dust) {
+      const dx = (d.x * w + Math.sin(t * 0.35 + d.phase) * 18 + w) % w;
+      const dy = (((d.y - t * d.speed) % 1) + 1) % 1 * h;
+      const tw = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * 1.4 + d.phase), 2);
+      ctx.fillStyle = d.gold ? `rgba(255, 196, 68, ${(tw * 0.6).toFixed(2)})` : `rgba(255, 42, 68, ${(tw * 0.5).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(dx, dy, d.size * (d.fg ? 1.4 : 0.85), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function show(reason) {
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'sentinel-fallback';
+      cv = document.createElement('canvas');
+      wrap.appendChild(cv);
+      const badge = document.createElement('div');
+      badge.id = 'sentinel-fb-badge';
+      badge.textContent = 'Sentinel 2D · ' + (reason || 'WebGL fallback');
+      badge.title = reason || 'WebGL fallback';
+      wrap.appendChild(badge);
+      document.body.appendChild(wrap);
+      ctx = cv.getContext('2d');
+      sceneData = buildData();
+      addEventListener('resize', resize);
+      resize();
+    } else {
+      const badge = document.getElementById('sentinel-fb-badge');
+      if (badge && reason) {
+        badge.textContent = 'Sentinel 2D · ' + reason;
+        badge.title = reason;
+      }
+      wrap.style.display = 'block';
+    }
+    if (!running) {
+      running = true;
+      t0 = performance.now();
+      raf = requestAnimationFrame(render);
+    }
+    if (reason) console.warn('Sentinel fallback active:', reason);
+  }
+
+  function hide() {
+    running = false;
+    cancelAnimationFrame(raf);
+    if (wrap) wrap.style.display = 'none';
+  }
+
+  function setState(s) {
+    const k = ALIAS[String(s || '').toLowerCase().trim()] || String(s || '').toLowerCase().trim();
+    if (STATES.has(k)) curState = k;
+  }
+
+  addEventListener('message', (e) => {
+    if (okParent(e.origin) && e.data?.state) setState(e.data.state);
+  });
+
+  window.__sentinelFallback = { show, hide, setState };
+  // If the CDN Three.js module is blocked, slow, or throws before rendering frame 1, show the animated
+  // 2D Sentinel hologram instead of leaving the screen blank.
+  setTimeout(() => {
+    if (!window.__sentinelWebGLReady) show('Three.js CDN slow or blocked');
+  }, 6000);
+})();
+</script>
 
 <script type="module">
 /*
@@ -55,7 +512,29 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 
 // ------------------------------------------------------------------------------------------------ renderer
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+function showFallback(reason) {
+  window.__sentinelFallback?.show(reason);
+}
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false });
+  if (!renderer.getContext() || renderer.getContext().isContextLost()) {
+    throw new Error('WebGL context unavailable');
+  }
+} catch (err) {
+  const msg = 'WebGL init failed (' + (err?.message || err) + ')';
+  console.error('Sentinel:', msg);
+  showFallback(msg);
+  throw err;
+}
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.error('Sentinel: WebGL context was lost.');
+  showFallback('WebGL context lost');
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  if (window.__sentinelWebGLReady) window.__sentinelFallback?.hide();
+});
 renderer.setClearColor(0x000000, 1);
 renderer.setPixelRatio(1);   // full window: 1x is plenty under bloom
 const scene = new THREE.Scene();
@@ -1360,7 +1839,12 @@ function deformPoint(p) {
 
 
 // ------------------------------------------------------------------------------------------------ the dhiyami window
-const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127.0.0.1'].includes(u.hostname) && u.port === location.port; } catch { return false; } };
+const OK_PARENT = (o) => {
+  try {
+    const u = new URL(o);
+    return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname) && u.port === location.port;
+  } catch { return false; }
+};
 addEventListener('message', (e) => { if (OK_PARENT(e.origin) && e.data?.state) setState(e.data.state, 'dhiyami'); });
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
@@ -1374,15 +1858,27 @@ function fit() {
 addEventListener('resize', fit);
 fit();
 
-let last = performance.now(), drawn = 0;
+let last = performance.now(), drawn = 0, halted = false;
 function frame(now) {
+  if (halted) return;
   requestAnimationFrame(frame);
   if (now - drawn < 15.5) return;                                  // 60 FPS is enough behind the dhiyami window
   drawn = now;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   clock.t += dt; U.uTime.value = clock.t;
-  update(dt);
-  composer.render();
+  try {
+    update(dt);
+    composer.render();
+    if (!window.__sentinelWebGLReady) {
+      window.__sentinelWebGLReady = true;
+      window.__sentinelFallback?.hide();
+    }
+  } catch (err) {
+    halted = true;
+    const msg = 'WebGL render error (' + (err?.message || err) + ')';
+    console.error('Sentinel:', msg, err);
+    showFallback(msg);
+  }
 }
 requestAnimationFrame(frame);
 
