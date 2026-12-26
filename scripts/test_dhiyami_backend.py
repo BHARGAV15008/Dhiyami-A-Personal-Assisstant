@@ -36,6 +36,7 @@ import pc_manager_helper
 import pentest_bounty_helper
 import startup_studio_helper
 import system_graph_helper
+import system_operator_helper
 
 
 class TestBiometricAuth(unittest.TestCase):
@@ -190,6 +191,9 @@ class TestOpsDevServerHTTP(unittest.TestCase):
             mock.patch.object(biometric_auth_helper, "AUTH_PATH", self.base / "biometric_auth.json"),
             mock.patch.object(aura_bridge_helper, "KB_PATH", self.base / "kb.json"),
             mock.patch.object(pc_manager_helper, "SAFE_ROOTS", [self.base]),
+            mock.patch.object(ops_dev_server.prod_runtime, "DB_POOL", ops_dev_server.prod_runtime.SQLitePool(self.base / "dhiyami.db")),
+            mock.patch.object(ops_dev_server.prod_runtime, "JOBS", ops_dev_server.prod_runtime.BackgroundJobQueue(ops_dev_server.prod_runtime.SQLitePool(self.base / "jobs.db"))),
+            mock.patch.object(ops_dev_server.prod_runtime, "FLAGS", ops_dev_server.prod_runtime.FeatureFlagStore(self.base / "flags.json")),
             mock.patch.object(ops_dev_server, "ACTIONS", []),
             mock.patch.object(ops_dev_server, "APPROVALS", []),
             mock.patch.object(ops_dev_server, "PULLED_MODELS", []),
@@ -234,6 +238,8 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=2)
+        ops_dev_server.prod_runtime.DB_POOL.close_all()
+        ops_dev_server.prod_runtime.JOBS.pool.close_all()
         for p in reversed(self.patches):
             p.stop()
         self.tmp.cleanup()
@@ -961,21 +967,16 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         with mock.patch.object(vc, "_synthesize_edge_id", return_value=b"ID3twin"), mock.patch.object(
             vc, "_pitch_shift_mp3_clean", side_effect=lambda b, _r: b
         ):
-            st_sp, sp_body = (
-                lambda: (
-                    lambda r: (r.status, r.read())
-                )(
-                    urllib.request.urlopen(
-                        urllib.request.Request(
-                            f"http://127.0.0.1:{self.port}/v1/dhiyami/speak",
-                            data=json.dumps({"text": "Testing cloned voice", "profile": f"clone:{cid}"}).encode("utf-8"),
-                            headers={"Content-Type": "application/json"},
-                            method="POST",
-                        ),
-                        timeout=5,
-                    )
-                )
-            )()
+            with urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.port}/v1/dhiyami/speak",
+                    data=json.dumps({"text": "Testing cloned voice", "profile": f"clone:{cid}"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                ),
+                timeout=5,
+            ) as r:
+                st_sp, sp_body = r.status, r.read()
             self.assertEqual(st_sp, 200)
             self.assertEqual(sp_body, b"ID3twin")
 
@@ -1108,6 +1109,114 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         self.assertEqual(st_tel, 200)
         self.assertIn("global_p95_ms", tel["latency"])
         self.assertGreater(tel["db_pool"]["total_checkouts"], 0)
+
+        # 10. System Operator tools + fast open-port scan over /v1/chat/completions
+        st_st, st_list = self._req("/v1/ops/system-tools")
+        self.assertEqual(st_st, 200)
+        self.assertGreaterEqual(st_list["count"], 18)
+        st_chat, chat_res = self._req(
+            "/v1/chat/completions",
+            "POST",
+            {"messages": [{"role": "user", "content": "scan all openports of my system"}], "stream": False},
+        )
+        self.assertEqual(st_chat, 200)
+        self.assertEqual(chat_res["model"], "dhiyami-os-executor")
+        msg_txt = chat_res["choices"][0]["message"]["content"]
+        self.assertIn("open port", msg_txt.lower())
+
+
+class TestSystemOperatorAndToolLoop(unittest.TestCase):
+    def setUp(self) -> None:
+        with system_operator_helper._PENDING_LOCK:
+            system_operator_helper._PENDING_ACTIONS.clear()
+
+    def test_fast_os_dispatch_and_shell_safety_gates(self) -> None:
+        fast_ports = system_operator_helper.try_fast_os_command("scan all openports of my system")
+        self.assertIsNotNone(fast_ports)
+        self.assertEqual(fast_ports[1], "scan_open_ports")
+
+        fast_health = system_operator_helper.try_fast_os_command("check system health")
+        self.assertIsNotNone(fast_health)
+        self.assertEqual(fast_health[1], "system_health")
+
+        ok_cmd = system_operator_helper.run_shell_command("echo dhiyami_shell_ok")
+        self.assertTrue(ok_cmd["ok"])
+        self.assertIn("dhiyami_shell_ok", ok_cmd["stdout"])
+
+        blocked = system_operator_helper.run_shell_command("rm -rf /")
+        self.assertFalse(blocked["ok"])
+        self.assertTrue(blocked.get("blocked"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            victim = Path(tmp) / "temp_delete_me.txt"
+            victim.write_text("hi", encoding="utf-8")
+            with mock.patch.object(pc_manager_helper, "SAFE_ROOTS", (Path(tmp).resolve(),)):
+                need_conf = system_operator_helper.execute_tool(
+                    "manage_file",
+                    {"action": "delete", "path": str(victim)},
+                    session_key="s_del",
+                )
+                self.assertFalse(need_conf["ok"])
+                self.assertTrue(need_conf.get("requires_confirmation"))
+                self.assertTrue(victim.exists())
+
+                done_msg = system_operator_helper.check_pending_confirmation("s_del", "yes")
+                self.assertIsNotNone(done_msg)
+                self.assertFalse(victim.exists())
+
+                # Cancel flow
+                need_conf2 = system_operator_helper.run_shell_command("rm /tmp/fake_x", session_key="s_cancel")
+                self.assertTrue(need_conf2.get("requires_confirmation"))
+                cancel_msg = system_operator_helper.check_pending_confirmation("s_cancel", "cancel")
+                self.assertIn("Cancelled", cancel_msg or "")
+
+    def test_multi_turn_tool_calling_loop(self) -> None:
+        class _FakeSSEResponse:
+            def __init__(self, lines: list[str]) -> None:
+                self._raw = [ln.encode("utf-8") for ln in lines]
+
+            def __enter__(self) -> "_FakeSSEResponse":
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def __iter__(self):
+                return iter(self._raw)
+
+        round1_sse = [
+            'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc_1","function":{"name":"scan_open_ports","arguments":"{\\"include_udp\\":false}"}}]}}]}\n\n',
+            "data: [DONE]\n\n",
+        ]
+        round2_sse = [
+            'data: {"choices":[{"index":0,"delta":{"content":"Found active local ports on your Linux workstation."}}],"usage":{"prompt_tokens":10,"completion_tokens":8,"total_tokens":18}}\n\n',
+            "data: [DONE]\n\n",
+        ]
+        calls = {"n": 0}
+        tool_events: list[tuple[str, str]] = []
+
+        def fake_urlopen(req: urllib.request.Request, timeout: int = 35):
+            calls["n"] += 1
+            body = json.loads((req.data or b"{}").decode("utf-8"))
+            if calls["n"] == 1:
+                self.assertTrue(body.get("tools"))
+                return _FakeSSEResponse(round1_sse)
+            self.assertEqual(body["messages"][-1]["role"], "tool")
+            self.assertEqual(body["messages"][-1]["name"], "scan_open_ports")
+            return _FakeSSEResponse(round2_sse)
+
+        with mock.patch.object(ops_dev_server, "_load_keys", return_value={"GROQ_API_KEY": "test_key"}), \
+             mock.patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            text, label, _ms = ops_dev_server._stream_or_tool_loop(
+                ops_dev_server._system_prompt("default"),
+                [{"role": "user", "content": "check my ports please"}],
+                on_tool_event=lambda phase, name: tool_events.append((phase, name)),
+            )
+
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(tool_events, [("start", "scan_open_ports"), ("end", "scan_open_ports")])
+        self.assertIn("Found active local ports", text)
+        self.assertTrue(label.startswith("groq/"))
 
 
 if __name__ == "__main__":
