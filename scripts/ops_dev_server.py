@@ -54,6 +54,7 @@ import pc_manager_helper
 import pentest_bounty_helper
 import startup_studio_helper
 import system_graph_helper
+import system_operator_helper
 import voice_clone_helper
 from dhiyami.server import (
     aiml_arsenal_pack,
@@ -447,11 +448,19 @@ def _detect_and_apply_behavior_request(prompt_text: str) -> tuple[str, bool]:
 
 def _system_prompt(mode_id: str) -> str:
     prefs = _load_prefs()
+    env_summary = system_operator_helper.get_host_environment_summary()
     base = (
-        "You are Dhiyami, a direct local-first OS, engineering, and warm companion assistant "
-        "running directly on the user's workstation with real OS control over windows, browser tabs, "
-        "files, applications, audio, brightness, biometrics, and hand gestures. "
-        "Never claim you lack OS access when asked about local actions. Be clear, genuine, and helpful."
+        "You are Dhiyami, a direct local-first OS operator, engineering, cybersecurity, and warm companion assistant "
+        "running natively on the user's workstation. "
+        f"[{env_summary}] "
+        "You have REAL local execution tools to perform anything the user can do on their system: "
+        "scan open ports & connections (`scan_open_ports`), inspect network/Wi-Fi (`network_info`), check CPU/RAM/disk/battery/thermals (`system_health`), "
+        "list/manage processes (`list_processes`, `manage_process`), inspect systemd services (`service_status`), run terminal commands (`run_shell`), "
+        "list/find/read/create/edit/rename/delete files (`list_files`, `find_files`, `read_file`, `manage_file`), launch apps (`launch_app`), "
+        "open folders/URLs (`open_path_or_url`), control windows/screenshots (`window_control`), type/press hotkeys/clipboard/notify/volume/brightness/media (`desktop_input`), "
+        "run security audits (`cyber_audit`), look up web/URLs (`web_lookup`), manage memory/reminders (`memory_or_reminder`), and dispatch agent swarms (`launch_agent_swarm`). "
+        "ALWAYS call the appropriate tool(s) to execute requested OS/system actions and report the actual live output—NEVER refuse by saying you lack OS access, and NEVER output manual PowerShell/Windows instructions unless asked about Windows specifically. "
+        "Destructive or privileged actions require user confirmation first. Be clear, genuine, and accurate."
     )
     extras = {
         "coder": " SPECIALIST MODE: Principal Software Engineer. Provide concrete, production-quality code and root-cause analysis.",
@@ -678,7 +687,10 @@ def _execute_llm_candidates(candidates: list[tuple[str, str, dict[str, Any], dic
                 _record_llm_usage(label, data, ms)
                 return text, label, ms
         except urllib.error.HTTPError as exc:
-            detail = exc.read(240).decode("utf-8", errors="replace") if exc.fp else str(exc.reason)
+            try:
+                detail = exc.read(240).decode("utf-8", errors="replace") if exc.fp else str(exc.reason)
+            finally:
+                exc.close()
             if exc.code in (401, 402, 403, 404, 429) or (
                 exc.code == 400 and re.search(r"quota|exhausted|credit|billing", detail, re.I)
             ):
@@ -744,7 +756,9 @@ def _stream_openai_candidates(
                 _record_llm_usage(label, {"usage": usage_obj}, ms)
                 return full_text, label, ms
         except urllib.error.HTTPError as exc:
-            if exc.code in (400, 401, 402, 403, 404, 429):
+            code = exc.code
+            exc.close()
+            if code in (400, 401, 402, 403, 404, 429):
                 _DEAD_LLM_UNTIL[label] = time.time() + 180.0
             if parts:
                 ms = int((time.time() - t0) * 1000)
@@ -822,9 +836,221 @@ def _register_swarm_extensions() -> None:
 _register_swarm_extensions()
 
 
-def _call_llm_failover(messages: list[dict[str, Any]], mode_id: str, requested_model: str = "") -> tuple[str, str, int]:
-    """Call configured providers with automatic fallback & AURA hybrid recall grounding."""
+def _stream_or_tool_loop(
+    sys_msg: str,
+    clean_msgs: list[dict[str, Any]],
+    *,
+    requested_model: str = "",
+    max_tokens: int = 900,
+    session_key: str = "default",
+    emit_delta: Any = None,
+    on_tool_event: Any = None,
+    timeout: int = 35,
+) -> tuple[str, str, int]:
+    """Run an OpenAI-compatible multi-turn tool-calling + streaming loop across configured providers."""
     keys = _load_keys()
+    convo: list[dict[str, Any]] = [{"role": "system", "content": sys_msg}, *clean_msgs]
+    tools_payload = system_operator_helper.SYSTEM_TOOLS
+    now = time.time()
+    errors: list[str] = []
+    use_cb = prod_runtime.FLAGS.is_enabled("circuit_breaker")
+    base_cands = _build_llm_candidates(keys, sys_msg, clean_msgs, requested_model=requested_model, max_tokens=max_tokens)
+    t_all = time.time()
+    any_tool_ran = False
+    last_label = "none"
+
+    for fmt, url, base_payload, hdrs, label in base_cands:
+        if _DEAD_LLM_UNTIL.get(label, 0.0) > now:
+            continue
+        if use_cb and not prod_runtime.CIRCUITS.allow(label):
+            errors.append(f"{label}: circuit OPEN")
+            continue
+
+        cur_convo = list(convo)
+        use_tools = fmt == "openai" and bool(tools_payload)
+        provider_failed = False
+
+        for _round in range(6):
+            payload: dict[str, Any] = {
+                **base_payload,
+                "messages": cur_convo if fmt == "openai" else clean_msgs,
+            }
+            if fmt == "openai" and use_tools:
+                payload["tools"] = tools_payload
+                payload["tool_choice"] = "auto"
+
+            # On OpenAI-compatible endpoints we stream live: if text deltas arrive directly
+            # without tool calls, the user sees tokens immediately. If tool_calls arrive, we
+            # run them locally and loop.
+            if fmt == "openai":
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps({**payload, "stream": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "Dhiyami-Assistant/2.0", **hdrs},
+                    method="POST",
+                )
+                parts: list[str] = []
+                tool_slots: dict[int, dict[str, Any]] = {}
+                usage_obj: dict[str, Any] = {}
+                think_filter = _ThinkStreamFilter()
+                t0 = time.time()
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        for raw_line in resp:
+                            line = raw_line.decode("utf-8", errors="replace").strip()
+                            if not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                            except Exception:
+                                continue
+                            if isinstance(chunk.get("usage"), dict):
+                                usage_obj = chunk["usage"]
+                            choice = (chunk.get("choices") or [{}])[0]
+                            delta_obj = choice.get("delta") or choice.get("message") or {}
+                            txt_d = str(delta_obj.get("content") or "")
+                            if txt_d:
+                                clean_d = think_filter.feed(txt_d)
+                                if clean_d:
+                                    parts.append(clean_d)
+                                    if emit_delta is not None and not tool_slots:
+                                        emit_delta(clean_d, label)
+                            for tc in delta_obj.get("tool_calls") or []:
+                                idx = int(tc.get("index") if tc.get("index") is not None else len(tool_slots))
+                                slot = tool_slots.setdefault(
+                                    idx,
+                                    {"id": f"call_{idx}", "type": "function", "function": {"name": "", "arguments": ""}},
+                                )
+                                if tc.get("id"):
+                                    slot["id"] = str(tc["id"])
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["function"]["name"] = str(fn["name"])
+                                if fn.get("arguments"):
+                                    slot["function"]["arguments"] += str(fn["arguments"])
+                        tail = think_filter.flush()
+                        if tail:
+                            parts.append(tail)
+                            if emit_delta is not None and not tool_slots:
+                                emit_delta(tail, label)
+                except urllib.error.HTTPError as exc:
+                    try:
+                        detail = exc.read(240).decode("utf-8", errors="replace") if exc.fp else str(exc.reason)
+                    finally:
+                        exc.close()
+                    if use_tools and exc.code == 400 and re.search(r"tool|function", detail, re.I):
+                        use_tools = False
+                        continue
+                    if exc.code in (401, 402, 403, 404, 429) or (
+                        exc.code == 400 and re.search(r"quota|exhausted|credit|billing", detail, re.I)
+                    ):
+                        _DEAD_LLM_UNTIL[label] = time.time() + 180.0
+                    if use_cb:
+                        prod_runtime.CIRCUITS.record_failure(label, f"HTTP {exc.code}")
+                    errors.append(f"{label}: HTTP {exc.code} {detail[:100]}")
+                    provider_failed = True
+                    break
+                except Exception as exc:
+                    if parts and not tool_slots:
+                        ms = int((time.time() - t0) * 1000)
+                        return "".join(parts), label, ms
+                    if use_cb:
+                        prod_runtime.CIRCUITS.record_failure(label, str(exc))
+                    errors.append(f"{label}: {exc}")
+                    provider_failed = True
+                    break
+
+                ordered_calls = [tool_slots[k] for k in sorted(tool_slots) if tool_slots[k]["function"]["name"]]
+                if ordered_calls:
+                    any_tool_ran = True
+                    last_label = label
+                    cur_convo.append({
+                        "role": "assistant",
+                        "content": "".join(parts) or None,
+                        "tool_calls": ordered_calls,
+                    })
+                    for tc in ordered_calls:
+                        t_name = str(tc["function"]["name"])
+                        raw_args = str(tc["function"].get("arguments") or "{}")
+                        try:
+                            parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                        except Exception:
+                            parsed_args = {}
+                        if not isinstance(parsed_args, dict):
+                            parsed_args = {}
+                        if on_tool_event is not None:
+                            try:
+                                on_tool_event("start", t_name)
+                            except Exception:
+                                pass
+                        t_res = system_operator_helper.execute_tool(t_name, parsed_args, session_key=session_key)
+                        _log(f"agent_tool:{t_name}", f"ok={t_res.get('ok')} keys={list(t_res.keys())[:4]}", channel="os")
+                        raw_out = json.dumps(t_res, ensure_ascii=False, default=str)[:7000]
+                        if startup_studio_helper.get_policy().get("redactOutboundPrompts", True):
+                            raw_out = startup_studio_helper.redact_sensitive_text(raw_out)["redactedText"]
+                        if on_tool_event is not None:
+                            try:
+                                on_tool_event("end", t_name)
+                            except Exception:
+                                pass
+                        cur_convo.append({
+                            "role": "tool",
+                            "tool_call_id": str(tc.get("id") or f"call_{t_name}"),
+                            "name": t_name,
+                            "content": raw_out,
+                        })
+                    continue
+
+                full_text = _apply_persona_tags(_thought_out("".join(parts)))
+                if full_text:
+                    ms = int((time.time() - t_all) * 1000)
+                    if use_cb:
+                        prod_runtime.CIRCUITS.record_success(label)
+                    LAST_BRAIN.update(model=label, ms=ms)
+                    _record_llm_usage(label, {"usage": usage_obj}, ms)
+                    return full_text, label, ms
+                provider_failed = True
+                break
+
+            # Non-OpenAI (e.g. Anthropic) fallback
+            t0 = time.time()
+            try:
+                data = _http_json(url, payload, hdrs, timeout=timeout)
+                ms = int((time.time() - t0) * 1000)
+                blocks = data.get("content") or []
+                raw_text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+                text = _apply_persona_tags(_thought_out(raw_text))
+                if text:
+                    if emit_delta is not None:
+                        emit_delta(text, label)
+                    if use_cb:
+                        prod_runtime.CIRCUITS.record_success(label)
+                    LAST_BRAIN.update(model=label, ms=ms)
+                    _record_llm_usage(label, data, ms)
+                    return text, label, ms
+            except Exception as exc:
+                if use_cb:
+                    prod_runtime.CIRCUITS.record_failure(label, str(exc))
+                errors.append(f"{label}: {exc}")
+                provider_failed = True
+                break
+
+        if not provider_failed and any_tool_ran:
+            break
+
+    if any_tool_ran:
+        return "Completed the requested system tools, though no final summary text was generated.", last_label, int((time.time() - t_all) * 1000)
+    err_msg = f"All configured LLM providers failed ({'; '.join(errors) or 'no keys configured'})."
+    if emit_delta is not None:
+        emit_delta(err_msg, "error")
+    return err_msg, "error", 0
+
+
+def _call_llm_failover(messages: list[dict[str, Any]], mode_id: str, requested_model: str = "", session_key: str = "default") -> tuple[str, str, int]:
+    """Call configured providers with automatic tool-calling, fallback & AURA hybrid recall grounding."""
     clean_msgs = [
         {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
         for m in messages
@@ -844,12 +1070,22 @@ def _call_llm_failover(messages: list[dict[str, Any]], mode_id: str, requested_m
         except Exception:
             pass
 
-    candidates = _build_llm_candidates(keys, sys_msg, clean_msgs, requested_model=requested_model, max_tokens=900)
-    return _execute_llm_candidates(candidates, timeout=35)
+    return _stream_or_tool_loop(
+        sys_msg,
+        clean_msgs,
+        requested_model=requested_model,
+        max_tokens=900,
+        session_key=session_key,
+        timeout=35,
+    )
 
 
-def _try_execute_os_command(prompt_text: str) -> str | None:
-    """Detect direct natural-language OS requests (tabs, apps, folders, windows, audio, display) and execute locally."""
+def _try_execute_os_command(prompt_text: str, session_key: str = "default") -> str | None:
+    """Detect direct natural-language OS requests (ports, health, files, tabs, apps, folders, windows, audio, display) and execute locally."""
+    fast = system_operator_helper.try_fast_os_command(prompt_text, session_key=session_key)
+    if fast is not None:
+        return fast[0]
+
     text = (prompt_text or "").strip()
     if not text or len(text) > 180:
         return None
@@ -968,13 +1204,15 @@ def _try_execute_os_command(prompt_text: str) -> str | None:
         label = next((vp["label"] for vp in VOICE_PROFILES if vp["id"] == v_id), v_id.title())
         return f"Switched active voice profile to {label}."
 
-    # 7. Open folder / URL / launch application (e.g. "open file manager thunar", "open downloads", "launch vlc")
-    m_open = re.match(r"^(?:please\s+|can you\s+)?(?:open|launch|start|run)\s+(.+)$", text, flags=re.IGNORECASE)
+    # 7. Open folder / URL / launch GUI application (e.g. "open file manager thunar", "open downloads", "launch vlc")
+    m_open = re.match(r"^(?:please\s+|can you\s+)?(open|launch|start|run)\s+(.+)$", text, flags=re.IGNORECASE)
     if m_open:
-        target = m_open.group(1).strip().strip('"').strip("'")
+        verb = m_open.group(1).lower()
+        target = m_open.group(2).strip().strip('"').strip("'")
         t_low = target.lower().rstrip("?!.")
-        # Avoid intercepting conversational "open a conversation / explain / tell me..."
-        if t_low and not any(t_low.startswith(x) for x in ("a discussion", "up about", "your mind", "question")):
+        # Avoid intercepting conversational "open a conversation..." or CLI shell commands like "run ss -tulnp" / "run pytest"
+        looks_like_cli = (" " in target and verb == "run") or any(sym in target for sym in ("|", "&&", ";", " -", "--"))
+        if t_low and not looks_like_cli and not any(t_low.startswith(x) for x in ("a discussion", "up about", "your mind", "question", "scan ", "openports", "open ports")):
             known_dirs = {"home", "downloads", "documents", "desktop", "pictures", "music", "videos"}
             if t_low in known_dirs or target.startswith(("/", "~/", "http://", "https://")):
                 try:
@@ -1809,6 +2047,12 @@ class Handler(BaseHTTPRequestHandler):
             if not demo_path.is_file():
                 return self._json({"detail": "Demo audio not found"}, 404)
             return self._bytes(demo_path.read_bytes(), "audio/wav")
+        if path == "/v1/ops/system-tools":
+            return self._json({
+                "count": len(system_operator_helper.SYSTEM_TOOLS),
+                "host": system_operator_helper.get_host_environment_summary(),
+                "tools": [t["function"] for t in system_operator_helper.SYSTEM_TOOLS],
+            })
         if path == "/v1/ops/tools":
             cat_q = (qs.get("category") or [""])[0].strip().lower()
             search_q = (qs.get("q") or [""])[0].strip().lower()
@@ -2670,6 +2914,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(res)
             except KeyError as exc:
                 return self._json({"detail": str(exc)}, 404)
+        if path == "/v1/ops/system-tools/run":
+            if not self._gate_or_403("voice"):
+                return
+            t_name = str(data.get("name") or "").strip()
+            t_args = dict(data.get("args") or {})
+            sess = str(data.get("session_id") or data.get("conversation_id") or "ops_ui")
+            res = system_operator_helper.execute_tool(t_name, t_args, session_key=sess)
+            _log(f"sys_tool:{t_name}", f"ok={res.get('ok')}", channel="os")
+            return self._json(res)
         if path == "/v1/ops/specialist/run":
             name = str(data.get("name", ""))
             args = data.get("args") or {}
@@ -2840,9 +3093,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._gate_or_403("chat"):
                 return
             msgs = list(data.get("messages") or [])
+            session_key = str(data.get("conversation_id") or "chat")
             last_user = next((str(m.get("content") or "") for m in reversed(msgs) if m.get("role") == "user"), "")
             mode_id, _ = _detect_and_apply_behavior_request(last_user)
-            os_reply = _try_execute_os_command(last_user)
+            os_reply = _try_execute_os_command(last_user, session_key=session_key)
             req_model = str(data.get("model") or "")
             want_stream = bool(data.get("stream", False))
 
@@ -2884,18 +3138,25 @@ class Handler(BaseHTTPRequestHandler):
                         ]
                     else:
                         clean_msgs = raw_clean
-                    cands = _build_llm_candidates(_load_keys(), _system_prompt(mode_id), clean_msgs, requested_model=req_model)
-                    streamed = _stream_openai_candidates(cands, _emit_sse)
-                    if streamed is not None:
-                        _text, last_label, ms = streamed
-                        _log("chat_stream", f"{last_label} ({ms}ms)")
-                    else:
-                        text, last_label, ms = _call_llm_failover(clean_msgs, mode_id, req_model)
-                        _log("chat_completion", f"{last_label} ({ms}ms)")
-                        words = text.split(" ")
-                        for idx in range(0, len(words), 4):
-                            part = " ".join(words[idx : idx + 4]) + (" " if idx + 4 < len(words) else "")
-                            _emit_sse(part, last_label)
+                    sys_msg = _system_prompt(mode_id)
+                    if last_user and len(last_user) >= 4:
+                        try:
+                            rec = aura_bridge_helper.hybrid_recall_context(last_user, llm_runner=None)
+                            ctx_blk = str(rec.get("contextBlock") or "").strip()
+                            if ctx_blk:
+                                sys_msg += f"\n\n[Relevant Workspace Memory/KB Context]\n{ctx_blk[:900]}"
+                        except Exception:
+                            pass
+                    _text, last_label, ms = _stream_or_tool_loop(
+                        sys_msg,
+                        clean_msgs,
+                        requested_model=req_model,
+                        max_tokens=900,
+                        session_key=session_key,
+                        emit_delta=_emit_sse,
+                        timeout=35,
+                    )
+                    _log("chat_stream", f"{last_label} ({ms}ms)")
 
                 done_evt = {
                     "id": cid,
@@ -2922,7 +3183,7 @@ class Handler(BaseHTTPRequestHandler):
                     if startup_studio_helper.get_policy().get("redactOutboundPrompts", True)
                     else msgs
                 )
-                text, label, ms = _call_llm_failover(out_msgs, mode_id, req_model)
+                text, label, ms = _call_llm_failover(out_msgs, mode_id, req_model, session_key=session_key)
                 _log("chat_completion", f"{label} ({ms}ms)")
             return self._json({
                 "id": f"chatcmpl-{int(time.time())}",
@@ -2934,6 +3195,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/dhiyami/reply/stream":
             allowed, reason = biometric_auth_helper.check_gate("voice")
             mode_id = str(data.get("mode") or _load_prefs().get("mode", "default"))
+            session_key = str(data.get("conversation_id") or "voice")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -2949,7 +3211,7 @@ class Handler(BaseHTTPRequestHandler):
             msgs = list(data.get("messages") or [])
             last_user = next((str(m.get("content") or "") for m in reversed(msgs) if m.get("role") == "user"), "")
             mode_id, _ = _detect_and_apply_behavior_request(last_user)
-            os_reply = _try_execute_os_command(last_user)
+            os_reply = _try_execute_os_command(last_user, session_key=session_key)
             if os_reply is not None:
                 _log("voice_os_exec", f"{last_user[:40]} -> {os_reply[:60]}", channel="voice")
                 self.wfile.write(_apply_persona_tags(os_reply).encode("utf-8"))
@@ -2969,23 +3231,30 @@ class Handler(BaseHTTPRequestHandler):
                             sys_msg += f"\n\n[Relevant Workspace Context]\n{ctx_blk[:700]}"
                     except Exception:
                         pass
-                voice_max = 900 if mode_id in ("coder", "aiml", "cyber", "research") else 320
-                cands = _build_llm_candidates(_load_keys(), sys_msg, clean_msgs, max_tokens=voice_max)
+                voice_max = 900 if mode_id in ("coder", "aiml", "cyber", "research") else 420
 
                 def _write_voice_delta(delta: str, _mdl: str) -> None:
                     self.wfile.write(delta.encode("utf-8"))
                     self.wfile.flush()
 
-                streamed = _stream_openai_candidates(cands, _write_voice_delta, timeout=30)
-                if streamed is not None:
-                    _full_t, label, ms = streamed
-                    _log("voice_reply", f"{label} ({ms}ms stream)")
-                else:
-                    text, label, ms = _call_llm_failover(msgs, mode_id)
-                    _log("voice_reply", f"{label} ({ms}ms)")
-                    if label == "error":
-                        self.wfile.write(b'\x1e{"type":"error"}\n')
-                    self.wfile.write(_apply_persona_tags(text).encode("utf-8"))
+                def _write_tool_evt(phase: str, tool_name: str) -> None:
+                    frame = json.dumps({"type": "tool", "phase": phase, "name": tool_name})
+                    self.wfile.write(f"\x1e{frame}\n".encode("utf-8"))
+                    self.wfile.flush()
+
+                text, label, ms = _stream_or_tool_loop(
+                    sys_msg,
+                    clean_msgs,
+                    max_tokens=voice_max,
+                    session_key=session_key,
+                    emit_delta=_write_voice_delta,
+                    on_tool_event=_write_tool_evt,
+                    timeout=35,
+                )
+                _log("voice_reply", f"{label} ({ms}ms)")
+                if label == "error":
+                    self.wfile.write(b'\x1e{"type":"error"}\n')
+                    self.wfile.write(text.encode("utf-8"))
                     self.wfile.flush()
             return
 
