@@ -1337,13 +1337,13 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 
 _MODE_VOICE_RE = re.compile(
     r"(?:(?:switch|change|enter|go)\s+(?:to\s+)?|activate\s+|enable\s+)?"
-    r"(coder|coding|developer|engineering|ai\s*/?\s*ml|machine\s+learning|cyber(?:security)?|security|research|jarvis|normal|default)"
+    r"(coder|coding|developer|engineering|ai\s*/?\s*ml|machine\s+learning|cyber(?:security)?|security|research|Urvashi|normal|default)"
     r"\s+mode",
     re.I,
 )
 _VOICE_PROFILE_RE = re.compile(
     r"(?:(?:switch|change|use|set)\s+(?:your\s+)?voice\s+(?:to\s+)?|speak\s+(?:in|with|like)\s+)"
-    r"(jarvis|dhiyami|clean|natural)",
+    r"(Urvashi|dhiyami|clean|natural)",
     re.I,
 )
 
@@ -1368,7 +1368,7 @@ def _quick_mode_or_voice(text: str) -> str | None:
             "cybersecurity": "cyber",
             "security": "cyber",
             "research": "research",
-            "jarvis": "default",
+            "Urvashi": "default",
             "normal": "default",
             "default": "default",
         }
@@ -1457,7 +1457,7 @@ _LIVE_Q = re.compile(
     re.I,
 )
 _ASK = re.compile(
-    r"^\W*((hey|ok|okay)\s+)?((jarvis|dhiyami)\W+)?((can|could|would|will) you\s+|please\s+)*"
+    r"^\W*((hey|ok|okay)\s+)?((Urvashi|dhiyami)\W+)?((can|could|would|will) you\s+|please\s+)*"
     r"((tell|show|give) me|let me know|find( out)?|check|look up|search( for| the web for)?)?\s*",
     re.I,
 )
@@ -2044,12 +2044,12 @@ class _SpeakRequest(BaseModel):
 
 @dhiyami_router.post("/v1/dhiyami/speak")
 def dhiyami_speak(req: _SpeakRequest, request: Request) -> Response:
-    """dhiyami's voice for the HUD: Edge neural voice + selectable profile (jarvis/dhiyami/clean), as WAV."""
+    """dhiyami's voice for the HUD: Edge neural voice + selectable profile (Urvashi/dhiyami/clean), as WAV."""
     _check(request, json_body=True)
     from dhiyami import dhiyami_voice
     from dhiyami.server import ops_router
 
-    chosen = req.profile or str(ops_router.load_prefs().get("voice_profile", "jarvis"))
+    chosen = req.profile or str(ops_router.load_prefs().get("voice_profile", "Urvashi"))
     try:
         audio, sr = dhiyami_voice.synth(req.text, profile=chosen)
     except Exception as exc:

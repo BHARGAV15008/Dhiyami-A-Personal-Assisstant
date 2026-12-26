@@ -113,12 +113,19 @@ _lock = threading.Lock()
 def db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, timeout=10)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA busy_timeout=5000")
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS actions (ts REAL, channel TEXT, tool TEXT, args TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY, fact TEXT UNIQUE, ts REAL);
         CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, due REAL, text TEXT, done INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+        CREATE INDEX IF NOT EXISTS idx_actions_ts ON actions(ts DESC);
+        CREATE INDEX IF NOT EXISTS idx_actions_channel ON actions(channel);
+        CREATE INDEX IF NOT EXISTS idx_memory_ts ON memory(ts DESC);
+        CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(done, due);
         """
     )
     return con

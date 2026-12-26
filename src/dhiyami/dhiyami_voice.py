@@ -1,5 +1,5 @@
 """dhiyami's voice: a mature, warm British female Edge neural voice with a subtle
-holographic resonance. JARVIS is a crisp British male voice; clean is unprocessed.
+holographic resonance. Urvashi is a crisp British male voice; clean is unprocessed.
 
 Used by the desktop app, the HUD (/v1/dhiyami/speak) and Telegram voice notes.
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
@@ -16,27 +16,69 @@ import threading
 
 import numpy as np
 
-VOICE = os.environ.get("DHIYAMI_VOICE", "en-GB-SoniaNeural")
-PITCH = os.environ.get("DHIYAMI_PITCH", "-3Hz")
-RATE = os.environ.get("DHIYAMI_RATE", "-2%")
+VOICE = os.environ.get("DHIYAMI_VOICE", "en-GB-HollieNeural")
+PITCH = os.environ.get("DHIYAMI_PITCH", "+0Hz")
+RATE = os.environ.get("DHIYAMI_RATE", "+0%")
 DHIYAMI_PROFILE: dict[str, object] = {
     "voice": VOICE,
     "pitch": PITCH,
     "rate": RATE,
-    "fx": float(os.environ.get("DHIYAMI_FX", "0.32")),
+    "fx": float(os.environ.get("DHIYAMI_FX", "0.0")),
 }
 PROFILES: dict[str, dict[str, object]] = {
-    # JARVIS: crisp British male voice.
-    "jarvis": {
-        "voice": os.environ.get("JARVIS_VOICE", "en-GB-RyanNeural"),
-        "pitch": os.environ.get("JARVIS_PITCH", "-3Hz"),
-        "rate": os.environ.get("JARVIS_RATE", "+2%"),
-        "fx": float(os.environ.get("JARVIS_FX", "0.28")),
+    # Natural British human male voice (zero robotic DSP).
+    "Urvashi": {
+        "voice": os.environ.get("Urvashi_VOICE", "en-GB-OliverNeural"),
+        "pitch": os.environ.get("Urvashi_PITCH", "+0Hz"),
+        "rate": os.environ.get("Urvashi_RATE", "+0%"),
+        "fx": float(os.environ.get("Urvashi_FX", "0.0")),
     },
-    # Dhiyami: mature, attractive British female voice with a light holographic sheen.
+    # Warm conversational American human male voice.
+    "andrew": {
+        "voice": os.environ.get("ANDREW_VOICE", "en-US-AndrewNeural"),
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    # Friendly Indian-English human male voice.
+    "arjun": {
+        "voice": os.environ.get("ARJUN_VOICE", "en-IN-PrabhatNeural"),
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    # Natural warm British lady voice.
     "dhiyami": DHIYAMI_PROFILE,
+    # Bright youthful best-friend girl voice.
+    "maya": {
+        "voice": os.environ.get("MAYA_VOICE", "en-US-JennyNeural"),
+        "pitch": "+2Hz",
+        "rate": "+2%",
+        "fx": 0.0,
+    },
+    # Cute youthful girl voice.
+    "ana": {
+        "voice": os.environ.get("ANA_VOICE", "en-US-AnaNeural"),
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    # Warm, gentle girlfriend / romantic lady voice.
+    "aria": {
+        "voice": os.environ.get("ARIA_VOICE", "en-US-AvaNeural"),
+        "pitch": "+0Hz",
+        "rate": "-2%",
+        "fx": 0.0,
+    },
+    # Natural warm Indian lady voice.
+    "kavya": {
+        "voice": os.environ.get("KAVYA_VOICE", "en-IN-NeerjaNeural"),
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
     "clean": {
-        "voice": os.environ.get("CLEAN_VOICE", "en-GB-LibbyNeural"),
+        "voice": os.environ.get("CLEAN_VOICE", "en-US-AriaNeural"),
         "pitch": "0Hz",
         "rate": "+0%",
         "fx": 0.0,
@@ -88,10 +130,10 @@ FEMALE_VOICES: dict[str, str] = {
     "cs": os.environ.get("DHIYAMI_CZECH_VOICE", "cs-CZ-VlastaNeural"),
     "no": os.environ.get("DHIYAMI_NORWEGIAN_VOICE", "nb-NO-PernilleNeural"),
 }
-# JARVIS keeps a male voice even when the reply is in Hindi or another language.
-JARVIS_HINDI_VOICE = os.environ.get("JARVIS_HINDI_VOICE", "hi-IN-MadhurNeural")
+# Urvashi keeps a male voice even when the reply is in Hindi or another language.
+Urvashi_HINDI_VOICE = os.environ.get("Urvashi_HINDI_VOICE", "hi-IN-MadhurNeural")
 MALE_VOICES: dict[str, str] = {
-    "hi": JARVIS_HINDI_VOICE,
+    "hi": Urvashi_HINDI_VOICE,
     "bn": "bn-IN-BashkarNeural",
     "ta": "ta-IN-ValluvarNeural",
     "te": "te-IN-MohanNeural",
@@ -247,7 +289,7 @@ def synth(
     chosen_rate = str(prof["rate"]) if prof else RATE
     chosen_pitch = str(prof["pitch"]) if prof else PITCH
     fx_amount = float(prof["fx"]) if prof else None  # type: ignore[arg-type]
-    is_male = (profile or "").strip().lower() == "jarvis"
+    is_male = (profile or "").strip().lower() == "Urvashi"
     target_voice = localized_voice(text, male=is_male) or chosen_voice
 
     async def grab(voice_name: str) -> bytes:
@@ -305,7 +347,7 @@ if __name__ == "__main__":
     assert not is_hindi("Open my email and read the latest message to me.")
     assert localized_voice("नमस्ते सर") == HINDI_VOICE
     assert localized_voice("こんにちは") == "ja-JP-NanamiNeural"
-    assert localized_voice("नमस्ते सर", male=True) == JARVIS_HINDI_VOICE
+    assert localized_voice("नमस्ते सर", male=True) == Urvashi_HINDI_VOICE
     print("dhiyami fx ok")
     if len(sys.argv) > 1:  # python -m dhiyami.dhiyami_voice out.wav "text"
         a, r = synth(
