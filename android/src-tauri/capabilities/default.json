@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "The Dhiyami HUD: core APIs and the phone voice and brain plugins",
+  "windows": ["main"],
+  "permissions": ["core:default", "Dhiyamivoice:default", "Dhiyamibrain:default", "Dhiyamipilot:default", "Dhiyamicommand:default"]
+}
