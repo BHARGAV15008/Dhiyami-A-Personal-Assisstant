@@ -69,6 +69,12 @@ from dhiyami.server import (
 )
 
 STARTED = time.time()
+_SENTINEL_PRESENCE: dict[str, Any] = {"state": "idle", "at": 0.0}
+
+
+def _get_look() -> str:
+    val = str(_load_prefs().get("look") or "orb").strip().lower()
+    return "humanoid" if val == "humanoid" else "orb"
 MAX_BODY_BYTES = int(os.environ.get("DHIYAMI_MAX_BODY_BYTES") or str(16 * 1024 * 1024))
 DEFAULT_CONFIG_DIR = Path.home() / ".dhiyami"
 CONFIG_DIR = Path(os.environ.get("DHIYAMI_CONFIG_DIR") or DEFAULT_CONFIG_DIR).expanduser()
@@ -2237,9 +2243,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/dhiyami/history":
             return self._json({"entries": []})
         if path == "/v1/dhiyami/presence":
-            return self._json({"active": False, "listening": False})
+            fresh = time.time() - _SENTINEL_PRESENCE["at"] < 120
+            return self._json({
+                "state": _SENTINEL_PRESENCE["state"] if fresh else "idle",
+                "look": _get_look(),
+                "active": fresh and _SENTINEL_PRESENCE["state"] != "idle",
+                "listening": fresh and _SENTINEL_PRESENCE["state"] in ("hearing", "follow", "listening"),
+            })
         if path == "/v1/dhiyami/events":
-            return self._json({"events": []})
+            return self._json({"events": [], "look": _get_look()})
         if path == "/v1/dhiyami/bugbounty":
             ov = pentest_bounty_helper.get_overview()
             act = next((p for p in ov["programs"] if p.get("id") == ov.get("activeProgramId")), {})
@@ -3022,7 +3034,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"detail": str(exc)}, 400)
         if path == "/v1/dhiyami/history":
             return self._json({"ok": True})
-        if path in ("/v1/dhiyami/presence", "/v1/dhiyami/pilot", "/v1/dhiyami/vision", "/v1/dhiyami/sentinel"):
+        if path == "/v1/dhiyami/sentinel":
+            raw_on = (qs.get("on") or [None])[0]
+            if raw_on is None and "on" in data:
+                on_flag = bool(data.get("on"))
+            else:
+                on_flag = str(raw_on or "true").strip().lower() not in ("0", "false", "no", "off")
+            look_val = "humanoid" if on_flag else "orb"
+            prefs = _load_prefs()
+            prefs["look"] = look_val
+            _save_json(PREFS_PATH, prefs)
+            fresh = time.time() - _SENTINEL_PRESENCE["at"] < 120
+            return self._json({
+                "ok": True,
+                "on": on_flag,
+                "look": look_val,
+                "state": _SENTINEL_PRESENCE["state"] if fresh else "idle",
+            })
+        if path == "/v1/dhiyami/presence":
+            st_val = str(data.get("state") or "idle")[:20]
+            _SENTINEL_PRESENCE["state"] = st_val
+            _SENTINEL_PRESENCE["at"] = time.time()
+            return self._json({"ok": True, "state": st_val, "look": _get_look()})
+        if path in ("/v1/dhiyami/pilot", "/v1/dhiyami/vision"):
             return self._json({"ok": True, "on": False, "say": "Handled live via browser WebRTC & Ops-Lite gateway."})
         if path == "/v1/memory/store":
             mem = _load_json(MEMORY_PATH, [])
