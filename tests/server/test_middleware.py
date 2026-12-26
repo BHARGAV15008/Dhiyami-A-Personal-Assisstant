@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from dhiyami.server.middleware import SECURITY_HEADERS, create_security_middleware
+from dhiyami.server.middleware import (
+    SECURITY_HEADERS,
+    SENTINEL_CSP,
+    create_security_middleware,
+)
 
 
 class TestSecurityHeaders:
@@ -138,3 +142,33 @@ class TestSpeechHeaders:
         policy = SECURITY_HEADERS["Permissions-Policy"]
         assert "camera=()" in policy
         assert "geolocation=()" in policy
+
+
+class TestSentinelFramePolicy:
+    """The same-origin Sentinel humanoid iframe must be frameable and load Three.js."""
+
+    def test_sentinel_csp_allows_cdn_three_js(self):
+        assert "https://cdn.jsdelivr.net" in SENTINEL_CSP
+        assert "script-src" in SENTINEL_CSP
+
+    def test_sentinel_csp_limits_framing_to_self(self):
+        assert "frame-ancestors 'self'" in SENTINEL_CSP
+
+    def test_sentinel_response_is_same_origin_frameable(self):
+        import pytest
+
+        fastapi = pytest.importorskip("fastapi")
+        from fastapi.testclient import TestClient
+
+        app = fastapi.FastAPI()
+        middleware_cls = create_security_middleware()
+        assert middleware_cls is not None
+        app.add_middleware(middleware_cls)
+
+        @app.get("/sentinel/index.html")
+        def sentinel() -> dict:
+            return {"ok": True}
+
+        resp = TestClient(app).get("/sentinel/index.html")
+        assert resp.headers["X-Frame-Options"] == "SAMEORIGIN"
+        assert resp.headers["Content-Security-Policy"] == SENTINEL_CSP

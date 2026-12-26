@@ -36,6 +36,18 @@ def test_desktop_csp_allows_local_synthesized_audio() -> None:
     assert media_sources.isdisjoint({"http:", "https:", "*"})
 
 
+def test_desktop_csp_allows_sentinel_humanoid_frame_and_cdn() -> None:
+    """The humanoid HUD iframe loads Three.js from jsDelivr inside a same-origin frame."""
+    config = json.loads(TAURI_CONFIG.read_text(encoding="utf-8"))
+    csp = config["app"]["security"]["csp"]
+    directives = {
+        parts[0]: set(parts[1:]) for item in csp.split(";") if (parts := item.split())
+    }
+
+    assert "https://cdn.jsdelivr.net" in directives["script-src"]
+    assert "'self'" in directives["frame-src"]
+
+
 def test_macos_webview_allows_user_configured_http_servers() -> None:
     """CSP alone cannot override App Transport Security for public hosts."""
     info = plistlib.loads(MACOS_INFO_PLIST.read_bytes())
