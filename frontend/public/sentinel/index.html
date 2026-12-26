@@ -469,7 +469,15 @@
 
   window.__sentinelFallback = { show, hide, setState };
   // If the CDN Three.js module is blocked, slow, or throws before rendering frame 1, show the animated
-  // 2D Sentinel hologram instead of leaving the screen blank.
+  // 2D Sentinel hologram instead of leaving the screen blank. Capture script-load errors so a blocked
+  // module does not leave the HUD dark until the timeout below.
+  addEventListener('error', (e) => {
+    const t = e.target;
+    if (!window.__sentinelWebGLReady && t && t.tagName === 'SCRIPT') show('Three.js module failed to load');
+  }, true);
+  addEventListener('unhandledrejection', () => {
+    if (!window.__sentinelWebGLReady) show('Three.js module failed to load');
+  });
   setTimeout(() => {
     if (!window.__sentinelWebGLReady) show('Three.js CDN slow or blocked');
   }, 6000);
