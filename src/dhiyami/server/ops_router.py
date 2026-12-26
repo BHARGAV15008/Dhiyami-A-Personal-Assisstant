@@ -3,7 +3,7 @@
 Provides unified management for:
 - Live system & brain overview
 - Assistant specialist modes (`default`, `coder`, `aiml`, `cyber`, `research`)
-- Voice profile selection (`jarvis`, `dhiyami`, `clean`)
+- Voice profile selection (`Urvashi`, `dhiyami`, `clean`)
 - Full tool catalog (built-in + specialist + custom)
 - Custom tool CRUD + live test execution
 - Direct interactive runner for specialist Coder / AI-ML / Cybersecurity tools
@@ -36,7 +36,7 @@ _PREFS_LOCK = threading.Lock()
 MODES: dict[str, dict[str, str]] = {
     "default": {
         "id": "default",
-        "label": "JARVIS Concise",
+        "label": "Urvashi Concise",
         "short": "Voice",
         "accent": "arc",
         "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail.",
@@ -98,30 +98,84 @@ MODES: dict[str, dict[str, str]] = {
 }
 
 VOICE_PROFILES: dict[str, dict[str, Any]] = {
-    "jarvis": {
-        "id": "jarvis",
-        "label": "J.A.R.V.I.S.",
-        "description": "Crisp British male neural voice with subtle holographic resonance.",
-        "voice": "en-GB-RyanNeural",
-        "pitch": "-3Hz",
+    "aria": {
+        "id": "aria",
+        "label": "Aria · Lady (Girlfriend)",
+        "description": "Warm, expressive human lady companion & romantic voice.",
+        "voice": "en-US-AvaNeural",
+        "pitch": "+0Hz",
+        "rate": "-2%",
+        "fx": 0.0,
+    },
+    "maya": {
+        "id": "maya",
+        "label": "Maya · Girl (Best Friend)",
+        "description": "Bright, youthful human girl best-friend voice.",
+        "voice": "en-US-JennyNeural",
+        "pitch": "+2Hz",
         "rate": "+2%",
-        "fx": 0.28,
+        "fx": 0.0,
+    },
+    "ana": {
+        "id": "ana",
+        "label": "Ana · Sweet Girl",
+        "description": "Gentle, cute youthful human girl voice.",
+        "voice": "en-US-AnaNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    "kavya": {
+        "id": "kavya",
+        "label": "Kavya · Indian Lady",
+        "description": "Smooth, friendly Indian-English human lady voice.",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
     },
     "dhiyami": {
         "id": "dhiyami",
-        "label": "Dhiyami",
-        "description": "Mature, warm British female neural voice with a refined holographic edge.",
-        "voice": "en-GB-SoniaNeural",
-        "pitch": "-3Hz",
-        "rate": "-2%",
-        "fx": 0.32,
+        "label": "Dhiyami · British Lady",
+        "description": "Warm, polished British human lady neural voice.",
+        "voice": "en-GB-HollieNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
     },
     "clean": {
         "id": "clean",
-        "label": "Natural Clean",
-        "description": "Clean, unprocessed natural female neural voice.",
-        "voice": "en-GB-LibbyNeural",
+        "label": "Clear · Neutral Lady",
+        "description": "Pure, crisp natural American human lady neural voice.",
+        "voice": "en-US-AriaNeural",
         "pitch": "0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    "andrew": {
+        "id": "andrew",
+        "label": "Andrew · Natural Man",
+        "description": "Warm, confident conversational human man voice.",
+        "voice": "en-US-AndrewNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    "arjun": {
+        "id": "arjun",
+        "label": "Arjun · Indian Man",
+        "description": "Friendly, grounded Indian-English human man voice.",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "fx": 0.0,
+    },
+    "Urvashi": {
+        "id": "Urvashi",
+        "label": "Oliver · British Man (Urvashi)",
+        "description": "Warm, natural British human male neural voice.",
+        "voice": "en-GB-OliverNeural",
+        "pitch": "+0Hz",
         "rate": "+0%",
         "fx": 0.0,
     },
@@ -133,7 +187,7 @@ def _prefs_path() -> Path:
 
 
 def load_prefs() -> dict[str, Any]:
-    defaults = {"mode": "default", "voice_profile": "jarvis", "sound_cues": True}
+    defaults = {"mode": "default", "voice_profile": "Urvashi", "sound_cues": True}
     path = _prefs_path()
     with _PREFS_LOCK:
         if not path.exists():
@@ -145,7 +199,7 @@ def load_prefs() -> dict[str, Any]:
                 if merged["mode"] not in MODES:
                     merged["mode"] = "default"
                 if merged["voice_profile"] not in VOICE_PROFILES:
-                    merged["voice_profile"] = "jarvis"
+                    merged["voice_profile"] = "Urvashi"
                 return merged
         except (OSError, ValueError):
             pass
@@ -214,6 +268,16 @@ class _AgentCreate(BaseModel):
 class _AgentSwarmRequest(BaseModel):
     goal: str = Field(min_length=2, max_length=2000)
     agent_ids: list[str] | None = None
+    target: str = ""
+    include_synthesis: bool = True
+    run_tools: bool = True
+
+
+class _AgentGroupSwarmRequest(BaseModel):
+    goal: str = Field(min_length=2, max_length=2000)
+    groups: list[str] = Field(default_factory=list)
+    category: str = ""
+    target: str = ""
     include_synthesis: bool = True
     run_tools: bool = True
 
@@ -376,7 +440,14 @@ def ops_set_mode(req: _ModeUpdate, request: Request) -> dict[str, Any]:
 @ops_router.get("/tools")
 def ops_list_all_tools(request: Request) -> dict[str, Any]:
     _guard(request)
-    from dhiyami.server import custom_tools, cyber_defense_tools, specialist_tools, dhiyami_brain
+    from dhiyami.server import (
+        aiml_arsenal_pack,
+        custom_tools,
+        cyber_arsenal_pack,
+        cyber_defense_tools,
+        dhiyami_brain,
+        specialist_tools,
+    )
 
     catalog: list[dict[str, Any]] = []
     for schema in dhiyami_brain.TOOLS:
@@ -417,6 +488,39 @@ def ops_list_all_tools(request: Request) -> dict[str, Any]:
                 "description": fn.get("description", ""),
                 "source": "cyber_defense",
                 "category": meta.get("category", "cyber"),
+                "group": meta.get("group", "Cyber Defense"),
+                "risk": meta.get("risk", "low"),
+                "enabled": True,
+                "parameters": fn.get("parameters", {}),
+            }
+        )
+    for schema in cyber_arsenal_pack.TOOLS:
+        fn = schema.get("function", {})
+        name = fn.get("name", "")
+        meta = cyber_arsenal_pack.TOOL_METADATA.get(name, {})
+        catalog.append(
+            {
+                "name": name,
+                "description": fn.get("description", ""),
+                "source": "cyber_arsenal",
+                "category": meta.get("category", "cyber"),
+                "group": meta.get("group", "Cyber Security"),
+                "risk": meta.get("risk", "low"),
+                "enabled": True,
+                "parameters": fn.get("parameters", {}),
+            }
+        )
+    for schema in aiml_arsenal_pack.TOOLS:
+        fn = schema.get("function", {})
+        name = fn.get("name", "")
+        meta = aiml_arsenal_pack.TOOL_METADATA.get(name, {})
+        catalog.append(
+            {
+                "name": name,
+                "description": fn.get("description", ""),
+                "source": "aiml_arsenal",
+                "category": meta.get("category", "aiml"),
+                "group": meta.get("group", "AI / ML"),
                 "risk": meta.get("risk", "low"),
                 "enabled": True,
                 "parameters": fn.get("parameters", {}),
@@ -500,6 +604,7 @@ def ops_launch_ai_swarm(req: _AgentSwarmRequest, request: Request) -> dict[str, 
         out = multi_agent.dispatch_ai_swarm(
             req.goal,
             req.agent_ids,
+            target=req.target,
             include_synthesis=req.include_synthesis,
             run_tools=req.run_tools,
         )
@@ -507,6 +612,56 @@ def ops_launch_ai_swarm(req: _AgentSwarmRequest, request: Request) -> dict[str, 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     log_action("ai_swarm_launch", req.goal[:60], f"{len(out['task_ids'])} AI agent(s)")
     return out
+
+
+@ops_router.get("/agents/groups")
+def ops_list_agent_groups(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import multi_agent
+
+    groups = multi_agent.list_groups()
+    return {"count": len(groups), "groups": groups}
+
+
+@ops_router.post("/agents/group-run")
+def ops_launch_group_swarm(req: _AgentGroupSwarmRequest, request: Request) -> dict[str, Any]:
+    _guard(request, json_body=True)
+    from dhiyami.server import multi_agent
+    from dhiyami.server.dhiyami_safety import log_action
+
+    try:
+        out = multi_agent.dispatch_group_swarm(
+            req.goal,
+            groups=req.groups,
+            category=req.category,
+            target=req.target,
+            include_synthesis=req.include_synthesis,
+            run_tools=req.run_tools,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action("ai_group_swarm_launch", req.goal[:60], f"{len(out['task_ids'])} grouped agent(s)")
+    return out
+
+
+@ops_router.get("/agents/reports")
+def ops_list_agent_reports(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import multi_agent
+
+    reports = multi_agent.list_reports()
+    return {"count": len(reports), "reports": reports}
+
+
+@ops_router.get("/agents/report/{mission_id}")
+def ops_get_agent_report(mission_id: str, request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import multi_agent
+
+    try:
+        return multi_agent.build_mission_report(mission_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @ops_router.post("/agents/dispatch")
@@ -761,13 +916,17 @@ def ops_test_custom_tool(name: str, req: _ToolTestRequest, request: Request) -> 
 @ops_router.post("/specialist/run")
 def ops_run_specialist(req: _SpecialistRunRequest, request: Request) -> dict[str, Any]:
     _guard(request, json_body=True)
-    from dhiyami.server import cyber_defense_tools, specialist_tools
+    from dhiyami.server import aiml_arsenal_pack, cyber_arsenal_pack, cyber_defense_tools, specialist_tools
     from dhiyami.server.dhiyami_safety import log_action
 
     if req.name in specialist_tools.NAMES:
         runner = specialist_tools.run_structured
     elif req.name in cyber_defense_tools.NAMES:
         runner = cyber_defense_tools.run_structured
+    elif req.name in cyber_arsenal_pack.NAMES:
+        runner = cyber_arsenal_pack.run_structured
+    elif req.name in aiml_arsenal_pack.NAMES:
+        runner = aiml_arsenal_pack.run_structured
     else:
         raise HTTPException(status_code=404, detail=f"Unknown specialist tool: {req.name}")
     t0 = time.time()
@@ -902,6 +1061,57 @@ def ops_delete_memory(req: _MemoryDelete, request: Request) -> dict[str, Any]:
     finally:
         conn.close()
     return {"ok": True}
+
+
+@ops_router.get("/telemetry")
+def ops_get_telemetry(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import prod_runtime
+
+    return {
+        "ok": True,
+        "latency": prod_runtime.TELEMETRY.latency_summary(),
+        "cache": prod_runtime.CACHE.stats(),
+        "db_pool": prod_runtime.DB_POOL.stats(),
+        "circuits": prod_runtime.CIRCUITS.snapshot(),
+        "feature_flags": prod_runtime.FLAGS.all(),
+        "backups": prod_runtime.list_backups(prod_runtime.DB_POOL),
+        "jobs": prod_runtime.JOBS.list_jobs(limit=15),
+    }
+
+
+@ops_router.get("/feature-flags")
+def ops_list_feature_flags(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import prod_runtime
+
+    return {"ok": True, "flags": prod_runtime.FLAGS.all()}
+
+
+@ops_router.post("/feature-flags")
+def ops_set_feature_flag(req: dict[str, Any], request: Request) -> dict[str, Any]:
+    _guard(request, json_body=True)
+    from dhiyami.server import prod_runtime
+
+    flag = str(req.get("flag") or "").strip()
+    flags = prod_runtime.FLAGS.set_flag(flag, bool(req.get("enabled", True))) if flag else prod_runtime.FLAGS.all()
+    return {"ok": True, "flags": flags}
+
+
+@ops_router.post("/backups/create")
+def ops_create_backup(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import prod_runtime
+
+    return prod_runtime.create_verified_backup(prod_runtime.DB_POOL)
+
+
+@ops_router.get("/backups")
+def ops_list_backups(request: Request) -> dict[str, Any]:
+    _guard(request)
+    from dhiyami.server import prod_runtime
+
+    return {"ok": True, "backups": prod_runtime.list_backups(prod_runtime.DB_POOL)}
 
 
 @ops_router.get("/actions")
