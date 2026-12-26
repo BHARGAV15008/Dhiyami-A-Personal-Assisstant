@@ -428,7 +428,7 @@ def build_system_graph(
 
     nodes: list[dict[str, Any]] = [
         {
-            "id": "core-jarvis",
+            "id": "core-Urvashi",
             "name": f"Dhiyami × AURA ({hostname})",
             "layer": 0,
             "shape": "sphere",
@@ -500,7 +500,7 @@ def build_system_graph(
             "group": group_name,
             "color": color,
             "iconSlug": key,
-            "parentId": "core-jarvis",
+            "parentId": "core-Urvashi",
             "pid": primary["pid"],
             "ppid": primary["ppid"],
             "cpu": g["cpu"],
@@ -515,7 +515,7 @@ def build_system_graph(
             "cons": meta["cons"],
         })
         links.append({
-            "source": "core-jarvis",
+            "source": "core-Urvashi",
             "target": sw_id,
             "impact": impact,
             "reason": f"{len(gprocs)} instance(s), {g['cpu']}% CPU, {g['rssMb']} MB RSS",
@@ -654,7 +654,7 @@ def build_system_graph(
 
     for idx, t in enumerate(task_items[:14]):
         tid = t["id"]
-        parent_sw = sw_keys[idx % len(sw_keys)] if sw_keys else "core-jarvis"
+        parent_sw = sw_keys[idx % len(sw_keys)] if sw_keys else "core-Urvashi"
         nodes.append({
             "id": tid,
             "name": t["name"],
@@ -685,7 +685,7 @@ def build_system_graph(
         })
         if idx % 2 == 0:
             links.append({
-                "source": "core-jarvis",
+                "source": "core-Urvashi",
                 "target": tid,
                 "impact": "safe" if t["impact"] == "safe" else "warning",
                 "reason": "Orchestrated telemetry & command link",

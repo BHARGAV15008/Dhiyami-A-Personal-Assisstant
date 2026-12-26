@@ -697,7 +697,7 @@ UNIFIED_FLOWS = [
             {"id": "v2", "name": "Owner Voice Gate (/v1/dhiyami/voice/check)", "detail": "Computes RMS voice energy & speaker score before admitting sensitive actions."},
             {"id": "v3", "name": "Groq Whisper-v3-Turbo STT", "detail": "Transcribes spoken audio via /v1/speech/transcribe into structured text + language."},
             {"id": "v4", "name": "Hybrid Recall + Cloud Failover", "detail": "Merges Saved/Global Memory, KB RAG, Live OS Telemetry & Groq/NVIDIA LLMs."},
-            {"id": "v5", "name": "eSpeak-NG Audio + WebGL2 Orb", "detail": "Synthesizes JARVIS/dhiyami WAV (/v1/dhiyami/speak) while animating ~100k WebGL2 particles."},
+            {"id": "v5", "name": "eSpeak-NG Audio + WebGL2 Orb", "detail": "Synthesizes Urvashi/dhiyami WAV (/v1/dhiyami/speak) while animating ~100k WebGL2 particles."},
         ],
     },
     {

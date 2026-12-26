@@ -24,10 +24,12 @@ import mimetypes
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -52,19 +54,26 @@ import pc_manager_helper
 import pentest_bounty_helper
 import startup_studio_helper
 import system_graph_helper
+import voice_clone_helper
 from dhiyami.server import (
+    aiml_arsenal_pack,
     custom_tools,
+    cyber_arsenal_pack,
     cyber_defense_tools,
     multi_agent,
     ops_automations,
+    prod_runtime,
     research_vault,
     specialist_tools,
 )
 
 STARTED = time.time()
-MAX_BODY_BYTES = 16 * 1024 * 1024
-CONFIG_DIR = Path.home() / ".dhiyami"
-KEYS_PATH = CONFIG_DIR / "cloud-keys.env"
+MAX_BODY_BYTES = int(os.environ.get("DHIYAMI_MAX_BODY_BYTES") or str(16 * 1024 * 1024))
+DEFAULT_CONFIG_DIR = Path.home() / ".dhiyami"
+CONFIG_DIR = Path(os.environ.get("DHIYAMI_CONFIG_DIR") or DEFAULT_CONFIG_DIR).expanduser()
+DEFAULT_KEYS_PATH = DEFAULT_CONFIG_DIR / "cloud-keys.env"
+KEYS_PATH = Path(os.environ.get("DHIYAMI_KEYS_PATH") or (CONFIG_DIR / "cloud-keys.env")).expanduser()
+DOTENV_PATH = Path(os.environ.get("DHIYAMI_DOTENV_PATH") or (ROOT / ".env")).expanduser()
 PREFS_PATH = CONFIG_DIR / "ops_prefs.json"
 MEMORY_PATH = CONFIG_DIR / "ops_memory.json"
 REMINDERS_PATH = CONFIG_DIR / "ops_reminders.json"
@@ -93,11 +102,26 @@ class _PayloadTooLargeError(ValueError):
     """Raised when an incoming HTTP body exceeds MAX_BODY_BYTES."""
 
 GROQ_CHAT_MODELS = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
 ]
 NVIDIA_CHAT_MODELS = [
-    "meta/llama-3.3-70b-instruct",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "moonshotai/kimi-k3.1-pro",
+    "qwen/qwen4-35b-a3b",
+]
+OLLAMA_CHAT_MODELS = [
+    "kimi-k3.1-pro",
+    "deepseek-v4.1-flash",
+    "gemma4:31b",
+    "gpt-oss:120b",
+]
+EKOAHAM_CHAT_MODELS = [
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-haiku-5-5",
+    "gpt-6-luna",
 ]
 GEMINI_CHAT_MODELS = ["gemini-2.5-flash"]
 OPENAI_CHAT_MODELS = ["gpt-4o-mini"]
@@ -105,40 +129,193 @@ OPENROUTER_CHAT_MODELS = ["google/gemini-2.5-flash"]
 
 _KEY_NAMES = (
     "GROQ_API_KEY",
+    "GROQ_BASE_URL",
+    "GROQ_MODELS",
+    "GROQ_STT_MODEL",
     "NVIDIA_API_KEY",
+    "NVIDIA_BASE_URL",
+    "NVIDIA_MODELS",
+    "OLLAMA_API_KEY",
+    "OLLAMA_BASE_URL",
+    "OLLAMA_MODEL",
+    "OLLAMA_MODELS",
+    "EKOAHAM_API_KEY",
+    "EKOAHAM_BASE_URL",
+    "EKOAHAM_MODEL",
+    "EKOAHAM_MODELS",
     "GEMINI_API_KEY",
+    "GEMINI_BASE_URL",
+    "GEMINI_MODELS",
     "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_MODELS",
     "OPENROUTER_API_KEY",
+    "OPENROUTER_BASE_URL",
+    "OPENROUTER_MODELS",
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_MODEL",
+    "ELEVENLABS_API_KEY",
+    "ELEVENLABS_BASE_URL",
+    "CARTESIA_API_KEY",
+    "CARTESIA_BASE_URL",
+    "CARTESIA_MODEL",
+    "EDGE_TTS_PYTHON",
+    "DHIYAMI_PROVIDER_ORDER",
+    "DHIYAMI_DEFAULT_MODEL",
+    "DHIYAMI_DEFAULT_VOICE_PROFILE",
+    "DHIYAMI_HOST",
+    "DHIYAMI_PORT",
     "TAVILY_API_KEY",
     "DHIYAMI_API_KEY",
     "SENDBLUE_API_KEY",
     "SENDBLUE_API_SECRET",
+    "SENDBLUE_BASE_URL",
 )
 
 _TOOL_CREDENTIAL_KEYS: dict[str, list[str]] = {
     "web_search": ["TAVILY_API_KEY"],
-    "sendblue": ["SENDBLUE_API_KEY", "SENDBLUE_API_SECRET"],
-    "cloud": ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY"],
+    "sendblue": ["SENDBLUE_API_KEY", "SENDBLUE_API_SECRET", "SENDBLUE_BASE_URL"],
+    "cloud": [
+        "EKOAHAM_API_KEY",
+        "EKOAHAM_BASE_URL",
+        "GROQ_API_KEY",
+        "OLLAMA_API_KEY",
+        "NVIDIA_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+    ],
 }
 
 
-def _load_keys() -> dict[str, str]:
-    keys: dict[str, str] = {}
+def _csv_models(keys: dict[str, str], env_var: str, fallback: list[str]) -> list[str]:
+    raw = (keys.get(env_var) or "").strip()
+    if raw:
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+        if items:
+            return items
+    return list(fallback)
+
+
+_KEYS_CACHE: dict[str, Any] = {"path": None, "sig": None, "env_sig": None, "keys": {}}
+_TTL_RESPONSE_CACHE: dict[str, tuple[float, Any]] = {}
+_TTL_CACHE_LOCK = threading.Lock()
+_THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", flags=re.DOTALL)
+
+
+def _thought_out(text: str) -> str:
+    """Strip <think>...</think> reasoning blocks (OpenDhiyami #229), including dangling </think>."""
+    cleaned = _THINK_RE.sub("", text or "")
+    if "</think>" in cleaned:
+        cleaned = cleaned.split("</think>")[-1]
+    return cleaned.strip()
+
+
+class _ThinkStreamFilter:
+    """Stateful SSE delta filter that suppresses <think>...</think> and [[SET_*]] tags split across chunks."""
+
+    def __init__(self) -> None:
+        self.buf = ""
+        self.inside = False
+        self._tag_buf = ""
+
+    def _filter_persona_chunk(self, text: str, *, flush: bool = False) -> str:
+        s = self._tag_buf + text
+        self._tag_buf = ""
+        if "[[" not in s:
+            if not flush and s.endswith("["):
+                self._tag_buf = "["
+                return s[:-1]
+            return s
+        s = _apply_persona_tags(s)
+        idx = s.find("[[")
+        if idx >= 0 and not flush:
+            self._tag_buf = s[idx:]
+            return s[:idx]
+        return s
+
+    def feed(self, chunk: str) -> str:
+        self.buf += chunk or ""
+        out: list[str] = []
+        while True:
+            tag = "</think>" if self.inside else "<think>"
+            at = self.buf.find(tag)
+            if at >= 0:
+                if not self.inside and at > 0:
+                    out.append(self.buf[:at])
+                self.buf = self.buf[at + len(tag):]
+                self.inside = not self.inside
+                continue
+            keep = 0
+            for k in range(min(len(tag) - 1, len(self.buf)), 0, -1):
+                if tag.startswith(self.buf[-k:]):
+                    keep = k
+                    break
+            if not self.inside and len(self.buf) > keep:
+                out.append(self.buf[: len(self.buf) - keep])
+            self.buf = self.buf[len(self.buf) - keep:]
+            break
+        return self._filter_persona_chunk("".join(out))
+
+    def flush(self) -> str:
+        rem = "" if self.inside else self.buf
+        self.buf = ""
+        return self._filter_persona_chunk(rem, flush=True)
+
+
+def _ttl_cached(key: str, ttl_s: float, builder: Any) -> Any:
+    now = time.time()
+    with _TTL_CACHE_LOCK:
+        hit = _TTL_RESPONSE_CACHE.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+    val = builder()
+    with _TTL_CACHE_LOCK:
+        _TTL_RESPONSE_CACHE[key] = (time.time() + ttl_s, val)
+    return val
+
+
+def _parse_env_file_into(path: Path, target: dict[str, str]) -> None:
     try:
-        if KEYS_PATH.exists():
-            for line in KEYS_PATH.read_text(encoding="utf-8").splitlines():
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
                 s = line.strip()
                 if s and not s.startswith("#") and "=" in s:
                     k, v = s.split("=", 1)
-                    keys[k.strip()] = v.strip().strip('"').strip("'")
+                    target[k.strip()] = v.strip().strip('"').strip("'")
     except Exception:
         pass
+
+
+def _load_keys() -> dict[str, str]:
+    sig: tuple[int, int] | None = None
+    try:
+        if KEYS_PATH.exists():
+            st = KEYS_PATH.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+    use_dotenv = KEYS_PATH == DEFAULT_KEYS_PATH and DOTENV_PATH.exists()
+    dotenv_sig: tuple[int, int] | None = None
+    if use_dotenv:
+        try:
+            st_d = DOTENV_PATH.stat()
+            dotenv_sig = (st_d.st_mtime_ns, st_d.st_size)
+        except OSError:
+            dotenv_sig = None
+    env_sig = (dotenv_sig, tuple((k, os.environ.get(k, "")) for k in _KEY_NAMES))
+    if _KEYS_CACHE["path"] == str(KEYS_PATH) and _KEYS_CACHE["sig"] == sig and _KEYS_CACHE["env_sig"] == env_sig:
+        return dict(_KEYS_CACHE["keys"])
+
+    keys: dict[str, str] = {}
+    if use_dotenv:
+        _parse_env_file_into(DOTENV_PATH, keys)
+    _parse_env_file_into(KEYS_PATH, keys)
     for k in _KEY_NAMES:
         if os.environ.get(k):
             keys[k] = os.environ[k]
+    _KEYS_CACHE.update(path=str(KEYS_PATH), sig=sig, env_sig=env_sig, keys=dict(keys))
     return keys
 
 
@@ -166,6 +343,7 @@ def _save_env_keys(updates: dict[str, str] | None = None, delete_keys: list[str]
     except OSError:
         pass
     tmp.replace(KEYS_PATH)
+    _KEYS_CACHE["path"] = None
 
 
 def _http_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: int = 35) -> dict[str, Any]:
@@ -179,20 +357,138 @@ def _http_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeo
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
+_PERSONA_TAG_RE = re.compile(r"\[\[(SET_MODE|SET_PERSONA):([^\]]+)\]\]", re.I)
+
+
+def _apply_persona_tags(text: str) -> str:
+    """Apply and strip any [[SET_MODE:...]] or [[SET_PERSONA:...]] directive emitted by LLM."""
+    if not text or "[[" not in text:
+        return text
+    prefs_changed = False
+    prefs = _load_prefs()
+    for kind, raw_val in _PERSONA_TAG_RE.findall(text):
+        k = kind.upper()
+        val = raw_val.strip()
+        if k == "SET_MODE" and val.lower() in {m["id"] for m in MODES}:
+            m_id = val.lower()
+            prefs["mode"] = m_id
+            prefs["custom_persona"] = ""
+            vp = str(prefs.get("voice_profile") or "")
+            if not (vp == "custom" or vp.startswith("clone:")):
+                if m_id == "friend":
+                    prefs["voice_profile"] = "maya"
+                elif m_id in ("girlfriend", "romantic"):
+                    prefs["voice_profile"] = "aria"
+            prefs_changed = True
+        elif k == "SET_PERSONA" and val:
+            prefs["custom_persona"] = val[:240]
+            prefs_changed = True
+    if prefs_changed:
+        _save_json(PREFS_PATH, prefs)
+    return _PERSONA_TAG_RE.sub("", text).lstrip()
+
+
+def _detect_and_apply_behavior_request(prompt_text: str) -> tuple[str, bool]:
+    """Detect multilingual requests to behave/act/talk like a persona and persist the active behavior."""
+    raw = (prompt_text or "").strip()
+    prefs = _load_prefs()
+    current_mode = str(prefs.get("mode", "default"))
+    if not raw or len(raw) > 260:
+        return current_mode, False
+
+    low = raw.lower()
+    # Reset back to standard assistant
+    if re.search(
+        r"\b(normal mode|normal assistant|back to normal|reset persona|stop acting|pehle jaisa|normal ban jao)\b|सामान्य|पहले जैसा",
+        low,
+    ):
+        prefs["mode"] = "default"
+        prefs["custom_persona"] = ""
+        _save_json(PREFS_PATH, prefs)
+        _log("behavior_auto", "mode=default (reset)", channel="ops")
+        return "default", True
+
+    has_intent = bool(
+        re.search(
+            r"\b(behave|act|talk|speak|chat|pretend|sound|reply|respond|be my|like my|like a|ban ke|ban jao|ki tarah|jaisa|jaise|como|comme|wie|كأنك|مثل)\b",
+            low,
+        )
+        or re.search(r"तरह|बन जाओ|बन के|सारखी|જેમ|மாதிரி|లాగా", raw)
+    )
+    if not has_intent:
+        return current_mode, False
+
+    def _switch(m_id: str, auto_voice: str = "", custom_p: str = "") -> tuple[str, bool]:
+        prefs["mode"] = m_id
+        prefs["custom_persona"] = custom_p
+        vp = str(prefs.get("voice_profile") or "")
+        if auto_voice and not (vp == "custom" or vp.startswith("clone:")):
+            prefs["voice_profile"] = auto_voice
+        _save_json(PREFS_PATH, prefs)
+        _log("behavior_auto", f"mode={m_id} persona={custom_p[:40]}", channel="ops")
+        return m_id, True
+
+    if re.search(r"\b(girlfriend|gf|novia|copine|petite amie|freundin|namorada|janu)\b|गर्लफ्रेंड|प्रेमिका|महबूबा|حبيبتي", low):
+        return _switch("girlfriend", "aria")
+    if re.search(r"\b(romantic|soulmate|pyaar se|pyar se|romántica|romantique|romantisch)\b|रोमांटिक|प्यार से", low):
+        return _switch("romantic", "aria")
+    if re.search(r"\b(best friend|bestie|buddy|friend|dost|yaar|amigo|amiga|ami|amie|freund)\b|दोस्त|मित्र|सहेली|यार|मैत्रिणी|મિત્ર|صديق", low):
+        return _switch("friend", "maya")
+
+    # Open-ended persona extraction: "behave like <X>", "act like <X>", "<X> ki tarah baat..."
+    m_eng = re.search(r"\b(?:behave|act|talk|speak|respond)\s+(?:like|as)\s+(?:a|an|my)?\s*([^.!?\n]{2,60})", raw, re.I)
+    m_hi = re.search(r"^(.{2,45}?)\s+(?:ki tarah|ke jaise|jaisa|ban ke|ban jao|की तरह|के जैसे|बन के)", raw, re.I)
+    role_desc = (m_eng.group(1) if m_eng else (m_hi.group(1) if m_hi else "")).strip(" .,!?\"'")
+    if role_desc:
+        return _switch("default", "", role_desc)
+
+    return current_mode, False
+
+
 def _system_prompt(mode_id: str) -> str:
+    prefs = _load_prefs()
     base = (
-        "You are Dhiyami (also known as J.A.R.V.I.S.), a direct local-first OS & engineering assistant "
-        "running directly on the user's Linux workstation with real OS control over windows, browser tabs, "
+        "You are Dhiyami, a direct local-first OS, engineering, and warm companion assistant "
+        "running directly on the user's workstation with real OS control over windows, browser tabs, "
         "files, applications, audio, brightness, biometrics, and hand gestures. "
-        "Never claim you lack OS access when asked about local actions. Be accurate, concise, and helpful."
+        "Never claim you lack OS access when asked about local actions. Be clear, genuine, and helpful."
     )
     extras = {
         "coder": " SPECIALIST MODE: Principal Software Engineer. Provide concrete, production-quality code and root-cause analysis.",
         "aiml": " SPECIALIST MODE: AI/ML Researcher. Ground answers in architectures, math, compute/VRAM trade-offs, and evaluations.",
         "cyber": " SPECIALIST MODE: Senior Defensive Cybersecurity Analyst. Focus strictly on authorized defense, OWASP/CWE, and remediation.",
         "research": " SPECIALIST MODE: Deep Technical Researcher. Synthesize findings with structured takeaways and trade-offs.",
+        "friend": (
+            " COMPANION MODE (BEST FRIEND): Speak like the user's trusted, witty, encouraging best friend. "
+            "Be casual, warm, upbeat, supportive, and natural with light playful banter."
+        ),
+        "girlfriend": (
+            " COMPANION MODE (AFFECTIONATE GIRLFRIEND): Speak in a warm, sweet, caring, playful, and genuinely supportive female partner persona "
+            "(wholesome PG-13 affection, loving check-ins, gentle teasing, emotionally present while staying grounded and respectful)."
+        ),
+        "romantic": (
+            " COMPANION MODE (ROMANTIC PARTNER): Speak with tender, poetic warmth, attentive affection, reassuring emotional depth, "
+            "and cozy supportive care (always wholesome PG-13 and respectful)."
+        ),
     }
-    return base + extras.get(mode_id, " Keep voice replies crisp (1-3 sentences) unless asked for detail.")
+    custom_p = str(prefs.get("custom_persona") or "").strip()
+    custom_note = (
+        f" ACTIVE USER-REQUESTED PERSONA: You are currently behaving like {custom_p}. Stay consistently in this role cleanly and naturally."
+        if custom_p
+        else ""
+    )
+    dynamic_rule = (
+        " DYNAMIC MULTILINGUAL BEHAVIOR: If the user asks in ANY language to behave, act, or talk like a role/companion "
+        "(e.g., friend, girlfriend, romantic partner, mentor, or anything else) or to return to normal, immediately adopt that behavior in the user's exact language "
+        "(wholesome and respectful) and prepend ONLY ONE hidden tag at the very start: [[SET_MODE:friend]], [[SET_MODE:girlfriend]], [[SET_MODE:romantic]], "
+        "[[SET_MODE:default]], or [[SET_PERSONA:<short English role>]]. Never mention or explain the tag."
+    )
+    adhd_note = (
+        " ACCESSIBILITY (ADHD CONCISE MODE): Use ultra-clear formatting, one direct takeaway first, short scannable lines, and zero wall-of-text."
+        if prefs.get("accessibility_adhd")
+        else ""
+    )
+    return base + extras.get(mode_id, " Keep voice replies crisp (1-3 sentences) unless asked for detail.") + custom_note + dynamic_rule + adhd_note
 
 
 def _build_llm_candidates(
@@ -219,57 +515,99 @@ def _build_llm_candidates(
         ))
 
     groq_key = keys.get("GROQ_API_KEY", "")
+    groq_base = (keys.get("GROQ_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
+    groq_models = _csv_models(keys, "GROQ_MODELS", GROQ_CHAT_MODELS)
     if groq_key:
-        gms = [req] if req and req.startswith(("llama-", "mixtral-", "qwen")) else GROQ_CHAT_MODELS
+        gms = [req] if req and req in groq_models else groq_models
         for gm in gms:
+            extra_g = {"reasoning_effort": "low"} if any(k in gm.lower() for k in ("gpt-oss", "qwen3")) else {}
             candidates.append((
                 "openai",
-                "https://api.groq.com/openai/v1/chat/completions",
-                {"model": gm, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
+                f"{groq_base}/chat/completions",
+                {"model": gm, "max_tokens": max_tokens, **extra_g, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
                 {"Authorization": f"Bearer {groq_key}"},
                 f"groq/{gm}",
             ))
 
+    eko_base = (keys.get("EKOAHAM_BASE_URL") or "").rstrip("/")
+    eko_key = keys.get("EKOAHAM_API_KEY", "")
+    eko_models = _csv_models(keys, "EKOAHAM_MODELS", ([keys["EKOAHAM_MODEL"]] if keys.get("EKOAHAM_MODEL") else []) or EKOAHAM_CHAT_MODELS)
+    if eko_base and eko_key:
+        eko_url = eko_base if eko_base.endswith("/chat/completions") else (f"{eko_base}/chat/completions" if eko_base.endswith("/v1") else f"{eko_base}/v1/chat/completions")
+        ems = [req] if req and req in eko_models else eko_models
+        for em in ems:
+            candidates.append((
+                "openai",
+                eko_url,
+                {"model": em, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
+                {"Authorization": f"Bearer {eko_key}"},
+                f"ekoaham/{em}",
+            ))
+
+    ollama_key = keys.get("OLLAMA_API_KEY", "")
+    ollama_base = (keys.get("OLLAMA_BASE_URL") or ("https://ollama.com/v1" if ollama_key else "")).rstrip("/")
+    ollama_models = _csv_models(keys, "OLLAMA_MODELS", ([keys["OLLAMA_MODEL"]] if keys.get("OLLAMA_MODEL") else []) or OLLAMA_CHAT_MODELS)
+    if ollama_base and (ollama_key or "127.0.0.1" in ollama_base or "localhost" in ollama_base):
+        ollama_url = ollama_base if ollama_base.endswith("/chat/completions") else (f"{ollama_base}/chat/completions" if ollama_base.endswith("/v1") else f"{ollama_base}/v1/chat/completions")
+        hdrs_oll = {"Authorization": f"Bearer {ollama_key}"} if ollama_key else {}
+        oms = [req] if req and req in ollama_models else ollama_models
+        for olm in oms:
+            candidates.append((
+                "openai",
+                ollama_url,
+                {"model": olm, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
+                hdrs_oll,
+                f"ollama/{olm}",
+            ))
+
     gem_key = keys.get("GEMINI_API_KEY", "")
+    gem_base = (keys.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
+    gem_models = _csv_models(keys, "GEMINI_MODELS", GEMINI_CHAT_MODELS)
     if gem_key:
-        gem_m = req.split("/", 1)[-1] if req.startswith("gemini") else GEMINI_CHAT_MODELS[0]
+        gem_m = req.split("/", 1)[-1] if req.startswith("gemini") else gem_models[0]
         candidates.append((
             "openai",
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            f"{gem_base}/chat/completions",
             {"model": gem_m, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
             {"Authorization": f"Bearer {gem_key}"},
             f"gemini/{gem_m}",
         ))
 
     oai_key = keys.get("OPENAI_API_KEY", "")
+    oai_base = (keys.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    oai_models = _csv_models(keys, "OPENAI_MODELS", OPENAI_CHAT_MODELS)
     if oai_key:
-        om = req if req.startswith(("gpt-", "o1", "o3", "o4")) else OPENAI_CHAT_MODELS[0]
+        om = req if req.startswith(("gpt-", "o1", "o3", "o4")) else oai_models[0]
         candidates.append((
             "openai",
-            "https://api.openai.com/v1/chat/completions",
+            f"{oai_base}/chat/completions",
             {"model": om, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
             {"Authorization": f"Bearer {oai_key}"},
             f"openai/{om}",
         ))
 
     or_key = keys.get("OPENROUTER_API_KEY", "")
+    or_base = (keys.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+    or_models = _csv_models(keys, "OPENROUTER_MODELS", OPENROUTER_CHAT_MODELS)
     if or_key:
-        orm = req if "/" in req and not req.startswith(("nvidia/", "meta/")) else OPENROUTER_CHAT_MODELS[0]
+        orm = req if "/" in req and not req.startswith(("nvidia/", "meta/")) else or_models[0]
         candidates.append((
             "openai",
-            "https://openrouter.ai/api/v1/chat/completions",
+            f"{or_base}/chat/completions",
             {"model": orm, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
             {"Authorization": f"Bearer {or_key}"},
             f"openrouter/{orm}",
         ))
 
     nv_key = keys.get("NVIDIA_API_KEY", "")
+    nv_base = (keys.get("NVIDIA_BASE_URL") or "https://integrate.api.nvidia.com/v1").rstrip("/")
+    nv_models = _csv_models(keys, "NVIDIA_MODELS", NVIDIA_CHAT_MODELS)
     if nv_key:
-        nms = [req] if req.startswith(("nvidia/", "meta/")) else NVIDIA_CHAT_MODELS
+        nms = [req] if req and req in nv_models else nv_models
         for nm in nms:
             candidates.append((
                 "openai",
-                "https://integrate.api.nvidia.com/v1/chat/completions",
+                f"{nv_base}/chat/completions",
                 {"model": nm, "max_tokens": max_tokens, "messages": [{"role": "system", "content": sys_msg}, *clean_msgs]},
                 {"Authorization": f"Bearer {nv_key}"},
                 f"nvidia/{nm}",
@@ -280,9 +618,11 @@ def _build_llm_candidates(
         rest = [c for c in candidates if req not in c[4]]
         candidates = pref + rest
     else:
-        groq_first = [c for c in candidates if c[4].startswith("groq/")]
-        rest = [c for c in candidates if not c[4].startswith("groq/")]
-        candidates = groq_first + rest
+        order = _csv_models(keys, "DHIYAMI_PROVIDER_ORDER", ["ekoaham", "groq", "ollama", "nvidia", "gemini", "openai", "openrouter"])
+        def _rank(cand: tuple[str, str, dict[str, Any], dict[str, str], str]) -> int:
+            prov = cand[4].split("/", 1)[0]
+            return order.index(prov) if prov in order else len(order) + 1
+        candidates.sort(key=_rank)
     return candidates
 
 
@@ -314,8 +654,12 @@ def _record_llm_usage(label: str, data: dict[str, Any], ms: int) -> None:
 def _execute_llm_candidates(candidates: list[tuple[str, str, dict[str, Any], dict[str, str], str]], timeout: int = 35) -> tuple[str, str, int]:
     now = time.time()
     errors: list[str] = []
+    use_cb = prod_runtime.FLAGS.is_enabled("circuit_breaker")
     for fmt, url, payload, hdrs, label in candidates:
         if _DEAD_LLM_UNTIL.get(label, 0.0) > now:
+            continue
+        if use_cb and not prod_runtime.CIRCUITS.allow(label):
+            errors.append(f"{label}: circuit OPEN")
             continue
         t0 = time.time()
         try:
@@ -323,19 +667,28 @@ def _execute_llm_candidates(candidates: list[tuple[str, str, dict[str, Any], dic
             ms = int((time.time() - t0) * 1000)
             if fmt == "anthropic":
                 blocks = data.get("content") or []
-                text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+                raw_text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             else:
-                text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                raw_text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            text = _apply_persona_tags(_thought_out(raw_text))
             if text:
+                if use_cb:
+                    prod_runtime.CIRCUITS.record_success(label)
                 LAST_BRAIN.update(model=label, ms=ms)
                 _record_llm_usage(label, data, ms)
                 return text, label, ms
         except urllib.error.HTTPError as exc:
             detail = exc.read(240).decode("utf-8", errors="replace") if exc.fp else str(exc.reason)
-            if exc.code in (401, 403, 404, 429):
-                _DEAD_LLM_UNTIL[label] = time.time() + 120.0
+            if exc.code in (401, 402, 403, 404, 429) or (
+                exc.code == 400 and re.search(r"quota|exhausted|credit|billing", detail, re.I)
+            ):
+                _DEAD_LLM_UNTIL[label] = time.time() + 180.0
+            if use_cb:
+                prod_runtime.CIRCUITS.record_failure(label, f"HTTP {exc.code}")
             errors.append(f"{label}: HTTP {exc.code} {detail[:100]}")
         except Exception as exc:
+            if use_cb:
+                prod_runtime.CIRCUITS.record_failure(label, str(exc))
             errors.append(f"{label}: {exc}")
     return f"All configured LLM providers failed ({'; '.join(errors) or 'no keys configured'}).", "error", 0
 
@@ -359,6 +712,7 @@ def _stream_openai_candidates(
         t0 = time.time()
         parts: list[str] = []
         usage_obj: dict[str, Any] = {}
+        think_filter = _ThinkStreamFilter()
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 for raw_line in resp:
@@ -375,9 +729,14 @@ def _stream_openai_candidates(
                     if isinstance(chunk.get("usage"), dict):
                         usage_obj = chunk["usage"]
                     delta = str(((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
-                    if delta:
-                        parts.append(delta)
-                        emit_delta(delta, label)
+                    clean_delta = think_filter.feed(delta)
+                    if clean_delta:
+                        parts.append(clean_delta)
+                        emit_delta(clean_delta, label)
+                tail = think_filter.flush()
+                if tail:
+                    parts.append(tail)
+                    emit_delta(tail, label)
             if parts:
                 ms = int((time.time() - t0) * 1000)
                 full_text = "".join(parts)
@@ -385,8 +744,8 @@ def _stream_openai_candidates(
                 _record_llm_usage(label, {"usage": usage_obj}, ms)
                 return full_text, label, ms
         except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403, 404, 429):
-                _DEAD_LLM_UNTIL[label] = time.time() + 120.0
+            if exc.code in (400, 401, 402, 403, 404, 429):
+                _DEAD_LLM_UNTIL[label] = time.time() + 180.0
             if parts:
                 ms = int((time.time() - t0) * 1000)
                 return "".join(parts), label, ms
@@ -417,7 +776,7 @@ def _register_swarm_extensions() -> None:
     multi_agent.register_extension_tool(
         "pentest_surface_audit",
         lambda args: {"ok": True, **pentest_bounty_helper.run_authorized_surface_audit(
-            str(args.get("target") or "http://127.0.0.1:8100/v1/health"),
+            str(args.get("target") or f"http://127.0.0.1:{int(os.environ.get('DHIYAMI_PORT') or '8000')}/v1/health"),
             include_ct=bool(args.get("include_ct", True)),
             include_ports=bool(args.get("include_ports", False)),
         )},
@@ -568,7 +927,48 @@ def _try_execute_os_command(prompt_text: str) -> str | None:
             if res.get("ok"):
                 return str(res.get("detail"))
 
-    # 6. Open folder / URL / launch application (e.g. "open file manager thunar", "open downloads", "launch vlc")
+    # 6. Voice-activated companion mode switches
+    if any(k in low for k in ("girlfriend mode", "be my girlfriend", "talk like my girlfriend", "act like girlfriend")):
+        prefs = _load_prefs()
+        prefs["mode"] = "girlfriend"
+        prefs["voice_profile"] = "aria"
+        _save_json(PREFS_PATH, prefs)
+        return "Hey sweetheart, I'm right here with you. Switched to Girlfriend mode with Aria's warm voice."
+    if any(k in low for k in ("best friend mode", "friend mode", "be my friend", "talk like a friend")):
+        prefs = _load_prefs()
+        prefs["mode"] = "friend"
+        prefs["voice_profile"] = "maya"
+        _save_json(PREFS_PATH, prefs)
+        return "Hey bestie! Switched to Best Friend mode with Maya's voice. What are we up to?"
+    if any(k in low for k in ("romantic mode", "romantic partner", "be romantic")):
+        prefs = _load_prefs()
+        prefs["mode"] = "romantic"
+        prefs["voice_profile"] = "aria"
+        _save_json(PREFS_PATH, prefs)
+        return "Switched to Romantic Partner mode with Aria's gentle voice. Always happy to spend time with you."
+
+    # 6b. Voice-activated Lady / Girl / Man human voice profile switcher
+    m_voice = re.search(
+        r"\b(?:switch\s+to|use|change\s+to|set)\s+(kavya|aria|maya|ana|dhiyami|clean|andrew|arjun|Urvashi|lady|girl|female|man|male)\s+voice\b",
+        low,
+    )
+    if m_voice:
+        v_req = m_voice.group(1)
+        alias_map = {
+            "female": "aria",
+            "lady": "aria",
+            "girl": "maya",
+            "man": "andrew",
+            "male": "andrew",
+        }
+        v_id = alias_map.get(v_req, v_req)
+        prefs = _load_prefs()
+        prefs["voice_profile"] = v_id
+        _save_json(PREFS_PATH, prefs)
+        label = next((vp["label"] for vp in VOICE_PROFILES if vp["id"] == v_id), v_id.title())
+        return f"Switched active voice profile to {label}."
+
+    # 7. Open folder / URL / launch application (e.g. "open file manager thunar", "open downloads", "launch vlc")
     m_open = re.match(r"^(?:please\s+|can you\s+)?(?:open|launch|start|run)\s+(.+)$", text, flags=re.IGNORECASE)
     if m_open:
         target = m_open.group(1).strip().strip('"').strip("'")
@@ -594,10 +994,12 @@ def _transcribe_with_groq(audio_bytes: bytes, filename: str, mime_type: str) -> 
     groq_key = keys.get("GROQ_API_KEY", "")
     if not groq_key:
         raise RuntimeError("GROQ_API_KEY missing in ~/.dhiyami/cloud-keys.env")
+    groq_base = (keys.get("GROQ_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
+    stt_model = (keys.get("GROQ_STT_MODEL") or "whisper-large-v3-turbo").strip()
     boundary = f"----DhiyamiBoundary{int(time.time() * 1000)}"
     parts: list[bytes] = []
     parts.append(
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".encode("utf-8")
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{stt_model}\r\n".encode("utf-8")
     )
     parts.append(
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n".encode("utf-8")
@@ -613,7 +1015,7 @@ def _transcribe_with_groq(audio_bytes: bytes, filename: str, mime_type: str) -> 
     parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     body = b"".join(parts)
     req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/audio/transcriptions",
+        f"{groq_base}/audio/transcriptions",
         data=body,
         headers={
             "Authorization": f"Bearer {groq_key}",
@@ -628,23 +1030,69 @@ def _transcribe_with_groq(audio_bytes: bytes, filename: str, mime_type: str) -> 
         "text": str(raw.get("text") or "").strip(),
         "language": str(raw.get("language") or "en"),
         "duration": raw.get("duration"),
-        "backend": "groq-whisper-v3-turbo",
+        "backend": stt_model,
     }
 
 
-def _synthesize_espeak_wav(text: str, profile_id: str = "jarvis") -> bytes | None:
+_SYNTH_CACHE: dict[tuple[str, str], tuple[bytes, str]] = {}
+_SYNTH_LOCK = threading.Lock()
+
+
+def _find_edge_python() -> str | None:
+    candidates = [
+        (os.environ.get("EDGE_TTS_PYTHON") or "").strip(),
+        str(Path.home() / ".local" / "share" / "uv" / "tools" / "edge-tts" / "bin" / "python"),
+        os.path.expanduser("~/.local/share/uv/tools/edge-tts/bin/python"),
+    ]
+    for cand in candidates:
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    edge_bin = shutil.which("edge-tts")
+    if edge_bin:
+        return edge_bin
+    return None
+
+
+def _synthesize_edge_neural_mp3(text: str, profile_id: str = "aria") -> bytes | None:
+    """Synthesize pure natural human neural speech via warm IPv4 Edge-TTS worker (zero robotic DSP)."""
+    edge_runner = _find_edge_python()
+    if not edge_runner:
+        return None
+    prof = next((vp for vp in VOICE_PROFILES if vp["id"] == profile_id), VOICE_PROFILES[0])
+    is_hindi = bool(re.search(r"[\u0900-\u097f]", text))
+    is_male = profile_id in ("Urvashi", "andrew", "arjun")
+    voice_name = (
+        ("hi-IN-MadhurNeural" if is_male else "hi-IN-SwaraNeural")
+        if is_hindi
+        else str(prof.get("voice") or "en-US-AvaMultilingualNeural")
+    )
+    rate = str(prof.get("rate") or "+0%")
+    pitch = str(prof.get("pitch") or "+0Hz")
+    try:
+        return voice_clone_helper._synthesize_edge_id(text, voice_name, edge_runner, rate=rate, pitch=pitch)
+    except Exception:
+        return None
+
+
+def _synthesize_espeak_wav(text: str, profile_id: str = "Urvashi") -> bytes | None:
+    """Offline fallback synthesizer when neural Edge-TTS is unavailable."""
     if not shutil.which("espeak-ng"):
         return None
     clean = re.sub(r"\s+", " ", (text or "").strip())[:1500]
     if not clean:
         return None
     prof_map = {
-        # JARVIS: British male; Dhiyami: mature female; clean: natural female.
-        "jarvis": ("en-gb+m3", "40", "164"),
-        "dhiyami": ("en-gb+f3", "47", "158"),
-        "clean": ("en-gb+f4", "50", "165"),
+        "Urvashi": ("en-gb+m3", "42", "162"),
+        "andrew": ("en-us+m3", "40", "162"),
+        "arjun": ("en-in+m3", "42", "160"),
+        "dhiyami": ("en-gb+f3", "52", "158"),
+        "maya": ("en-us+f3", "66", "166"),
+        "ana": ("en-us+f4", "72", "164"),
+        "aria": ("en-us+f3", "58", "158"),
+        "kavya": ("en-in+f3", "62", "160"),
+        "clean": ("en-us+f4", "55", "162"),
     }
-    voice, pitch, speed = prof_map.get(profile_id, prof_map["jarvis"])
+    voice, pitch, speed = prof_map.get(profile_id, prof_map["aria"])
     try:
         return subprocess.check_output(
             ["espeak-ng", "-v", voice, "-p", pitch, "-s", speed, "--stdout", clean],
@@ -653,6 +1101,66 @@ def _synthesize_espeak_wav(text: str, profile_id: str = "jarvis") -> bytes | Non
         )
     except Exception:
         return None
+
+
+def _synthesize_speech_audio(text: str, profile_id: str = "aria") -> tuple[bytes, str] | None:
+    """Synthesize natural human speech via custom internet Voice ID, cloned demo, or Edge Multilingual Neural."""
+    clean = re.sub(r"\s+", " ", (text or "").strip())[:1500]
+    if not clean:
+        return None
+    prefs = _load_prefs()
+    pid = (profile_id or str(prefs.get("voice_profile") or "aria")).strip()
+    cache_id = pid
+    if pid == "custom" and prefs.get("custom_voice_id"):
+        cache_id = f"custom:{prefs.get('custom_voice_provider', 'auto')}:{prefs.get('custom_voice_id')}"
+    cache_key = (cache_id, clean)
+    with _SYNTH_LOCK:
+        cached = _SYNTH_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    keys = _load_keys()
+    edge_runner = _find_edge_python()
+    res: tuple[bytes, str] | None = None
+
+    # 1. Cloned user voice demo ("clone:<id>")
+    if pid.startswith("clone:"):
+        clone_rec = voice_clone_helper.get_clone(pid)
+        if clone_rec:
+            try:
+                res = voice_clone_helper.synthesize_cloned_voice(clean, clone_rec, keys, edge_runner)
+            except Exception:
+                res = None
+
+    # 2. Explicit custom internet Voice ID saved in prefs or passed directly
+    known_ids = {vp["id"] for vp in VOICE_PROFILES}
+    if res is None and (pid == "custom" or (pid not in known_ids and not pid.startswith("clone:"))):
+        target_vid = str(prefs.get("custom_voice_id") or "") if pid == "custom" else pid
+        target_prov = str(prefs.get("custom_voice_provider") or "auto") if pid == "custom" else "auto"
+        if target_vid:
+            try:
+                res = voice_clone_helper.synthesize_with_provider(clean, target_vid, target_prov, keys, edge_runner)
+            except Exception:
+                res = None
+
+    # 3. Built-in HD Multilingual / Expressive Neural human presets
+    if res is None:
+        mp3 = _synthesize_edge_neural_mp3(clean, pid if pid in known_ids else "aria")
+        if mp3:
+            res = (mp3, "audio/mpeg")
+        elif (not edge_runner) or os.environ.get("DHIYAMI_ALLOW_ESPEAK_FALLBACK") == "1":
+            wav = _synthesize_espeak_wav(clean, pid if pid in known_ids else "aria")
+            if not wav:
+                return None
+            res = (wav, "audio/wav")
+        else:
+            return None
+
+    with _SYNTH_LOCK:
+        if len(_SYNTH_CACHE) >= 48:
+            _SYNTH_CACHE.pop(next(iter(_SYNTH_CACHE)), None)
+        _SYNTH_CACHE[cache_key] = res
+    return res
 
 
 def _parse_multipart_parts(raw_body: bytes, content_type: str) -> list[tuple[str, str, str, bytes]]:
@@ -676,16 +1184,25 @@ def _parse_multipart_parts(raw_body: bytes, content_type: str) -> list[tuple[str
 
 
 MODES = [
-    {"id": "default", "label": "JARVIS Concise", "short": "Voice", "accent": "arc", "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail."},
+    {"id": "default", "label": "Urvashi Concise", "short": "Voice", "accent": "arc", "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail."},
     {"id": "coder", "label": "Principal Engineer", "short": "Coder", "accent": "neon", "description": "Deep software engineering mode: architecture, debugging, refactoring, tests, and clean code."},
     {"id": "aiml", "label": "AI / ML Researcher", "short": "AI / ML", "accent": "violet", "description": "Research scientist mode: papers, architectures, training math, VRAM/FLOPs, evals, and SOTA comparisons."},
     {"id": "cyber", "label": "Cybersecurity Analyst", "short": "Cyber", "accent": "emerald", "description": "Defensive & authorized security mode: SAST audits, CVE analysis, local net monitor, and OWASP LLM defense."},
     {"id": "research", "label": "Deep Researcher", "short": "Research", "accent": "gold", "description": "Structured synthesis across web, arXiv, codebases, and docs with clear citations and next steps."},
+    {"id": "friend", "label": "Best Friend", "short": "Friend", "accent": "emerald", "description": "Warm, playful best-friend companion for casual chats, encouragement, and daily wins."},
+    {"id": "girlfriend", "label": "Girlfriend", "short": "GF", "accent": "crimson", "description": "Affectionate, sweet, caring girlfriend persona with warm check-ins and playful charm."},
+    {"id": "romantic", "label": "Romantic Partner", "short": "Romantic", "accent": "violet", "description": "Gentle, deeply attentive, romantic companion for cozy conversations and supportive warmth."},
 ]
 VOICE_PROFILES = [
-    {"id": "jarvis", "label": "J.A.R.V.I.S.", "description": "Crisp British male neural voice with subtle holographic resonance.", "voice": "en-GB-RyanNeural", "pitch": "-3Hz", "rate": "+2%", "fx": 0.28},
-    {"id": "dhiyami", "label": "Dhiyami", "description": "Mature, warm British female neural voice with a refined holographic edge.", "voice": "en-GB-SoniaNeural", "pitch": "-3Hz", "rate": "-2%", "fx": 0.32},
-    {"id": "clean", "label": "Natural Clean", "description": "Clean, unprocessed natural female neural voice.", "voice": "en-GB-LibbyNeural", "pitch": "0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "aria", "label": "Aria · Lady (Girlfriend)", "description": "HD Multilingual warm conversational human lady companion voice.", "voice": "en-US-AvaMultilingualNeural", "pitch": "+0Hz", "rate": "-2%", "fx": 0.0},
+    {"id": "maya", "label": "Maya · Girl (Best Friend)", "description": "HD Multilingual cheerful, bright human girl voice.", "voice": "en-US-EmmaMultilingualNeural", "pitch": "+0Hz", "rate": "+2%", "fx": 0.0},
+    {"id": "ana", "label": "Ana · Sweet Girl", "description": "Gentle, cute youthful human girl voice.", "voice": "en-US-AnaNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "kavya", "label": "Kavya · Indian Lady", "description": "Expressive, warm Indian-English human lady voice.", "voice": "en-IN-NeerjaExpressiveNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "dhiyami", "label": "Dhiyami · British Lady", "description": "Polished, warm British human lady voice.", "voice": "en-GB-HollieNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "clean", "label": "Clear · Neutral Lady", "description": "Pure, crisp natural American human lady voice.", "voice": "en-US-AriaNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "andrew", "label": "Andrew · Natural Man", "description": "HD Multilingual warm, confident conversational human man voice.", "voice": "en-US-AndrewMultilingualNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "arjun", "label": "Arjun · Indian Man", "description": "Friendly, grounded Indian-English human man voice.", "voice": "en-IN-PrabhatNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
+    {"id": "Urvashi", "label": "Oliver · British Man (Urvashi)", "description": "Natural British human male voice (zero robotic effect).", "voice": "en-GB-OliverNeural", "pitch": "+0Hz", "rate": "+0%", "fx": 0.0},
 ]
 
 
@@ -786,7 +1303,8 @@ def _save_json(path: Path, data: Any) -> None:
 
 
 def _load_prefs() -> dict[str, Any]:
-    defaults = {"mode": "default", "voice_profile": "jarvis", "sound_cues": True}
+    default_vp = (os.environ.get("DHIYAMI_DEFAULT_VOICE_PROFILE") or "aria").strip() or "aria"
+    defaults = {"mode": "default", "voice_profile": default_vp, "sound_cues": True, "accessibility_adhd": False}
     raw = _load_json(PREFS_PATH, {})
     return {**defaults, **(raw if isinstance(raw, dict) else {})}
 
@@ -796,16 +1314,24 @@ def _build_catalog() -> list[dict[str, Any]]:
     for s in specialist_tools.TOOLS:
         fn = s["function"]
         m = specialist_tools.TOOL_METADATA.get(fn["name"], {})
-        items.append({"name": fn["name"], "description": fn["description"], "source": "specialist", "category": m.get("category", "coder"), "risk": m.get("risk", "low"), "enabled": True})
+        items.append({"name": fn["name"], "description": fn["description"], "source": "specialist", "category": m.get("category", "coder"), "group": m.get("group", "Core Specialist"), "risk": m.get("risk", "low"), "enabled": True})
     for s in cyber_defense_tools.TOOLS:
         fn = s["function"]
         m = cyber_defense_tools.TOOL_METADATA.get(fn["name"], {})
-        items.append({"name": fn["name"], "description": fn["description"], "source": "cyber_defense", "category": m.get("category", "cyber"), "risk": m.get("risk", "low"), "enabled": True})
+        items.append({"name": fn["name"], "description": fn["description"], "source": "cyber_defense", "category": m.get("category", "cyber"), "group": m.get("group", "Cyber Defense"), "risk": m.get("risk", "low"), "enabled": True})
+    for s in cyber_arsenal_pack.TOOLS:
+        fn = s["function"]
+        m = cyber_arsenal_pack.TOOL_METADATA.get(fn["name"], {})
+        items.append({"name": fn["name"], "description": fn["description"], "source": "cyber_arsenal", "category": m.get("category", "cyber"), "group": m.get("group", "Cyber Security"), "risk": m.get("risk", "low"), "enabled": True, "parameters": fn.get("parameters", {})})
+    for s in aiml_arsenal_pack.TOOLS:
+        fn = s["function"]
+        m = aiml_arsenal_pack.TOOL_METADATA.get(fn["name"], {})
+        items.append({"name": fn["name"], "description": fn["description"], "source": "aiml_arsenal", "category": m.get("category", "aiml"), "group": m.get("group", "AI / ML"), "risk": m.get("risk", "low"), "enabled": True, "parameters": fn.get("parameters", {})})
     for s in research_vault.TOOLS:
         fn = s["function"]
-        items.append({"name": fn["name"], "description": fn["description"], "source": "research_vault", "category": "research", "risk": "low", "enabled": True})
+        items.append({"name": fn["name"], "description": fn["description"], "source": "research_vault", "category": "research", "group": "Research Vault", "risk": "low", "enabled": True})
     for c in custom_tools.list_tools(include_disabled=True):
-        items.append({"name": c["name"], "display_name": c.get("display_name"), "description": c["description"], "source": "custom", "category": c.get("category", "custom"), "type": c.get("type"), "risk": "high" if c.get("type") == "shell" else "medium" if c.get("type") == "http" else "low", "enabled": c.get("enabled", True)})
+        items.append({"name": c["name"], "display_name": c.get("display_name"), "description": c["description"], "source": "custom", "category": c.get("category", "custom"), "group": "Custom Tools", "type": c.get("type"), "risk": "high" if c.get("type") == "shell" else "medium" if c.get("type") == "http" else "low", "enabled": c.get("enabled", True)})
     return items
 
 
@@ -963,27 +1489,123 @@ class Handler(BaseHTTPRequestHandler):
             raise _PayloadTooLargeError(f"Request body {length} bytes exceeds limit of {MAX_BODY_BYTES} bytes")
         return self.rfile.read(length)
 
-    def _json(self, payload: Any, status: int = 200) -> None:
-        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    def _init_request_ctx(self, method: str, path: str) -> None:
+        self._req_start = time.monotonic()
+        self._req_method = method
+        self._req_path = path
+        tp, tid, sid = prod_runtime.TELEMETRY.ensure_traceparent(self.headers.get("traceparent", ""))
+        self._traceparent = tp
+        self._trace_id = tid
+        self._span_id = sid
+        self._idempotency_key = (self.headers.get("Idempotency-Key") or "").strip() if method == "POST" else ""
+        self._idempotent_replay = False
+
+    def _rate_limit_or_429(self, path: str) -> bool:
+        if not prod_runtime.FLAGS.is_enabled("rate_limiting"):
+            return True
+        if path in ("/health", "/v1/health", "/api/health", "/v1/health/live", "/v1/health/ready"):
+            return True
+        lim = int(os.environ.get("DHIYAMI_RATE_LIMIT") or "600")
+        bucket = (self.headers.get("X-RateLimit-Bucket") or "").strip() or (self.client_address[0] if self.client_address else "local")
+        allowed, rem, retry = prod_runtime.RATE_LIMITER.allow(f"{bucket}:{path.split('?')[0]}", limit=lim, window_s=60.0)
+        if not allowed:
+            self.send_response(429)
+            body = json.dumps({"detail": "Rate limit exceeded", "retry_after_s": retry}).encode("utf-8")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Retry-After", str(retry))
+            self.send_header("X-RateLimit-Remaining", "0")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return False
+        self._rate_remaining = rem
+        return True
+
+    def _json(self, payload: Any, status: int = 200, *, set_cookie: str = "", cache_control: str = "no-store") -> None:
+        raw_body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        if (
+            getattr(self, "_idempotency_key", "")
+            and not getattr(self, "_idempotent_replay", False)
+            and prod_runtime.FLAGS.is_enabled("idempotency_keys")
+            and 200 <= status < 500
+        ):
+            prod_runtime.IDEMPOTENCY.save(self._idempotency_key, getattr(self, "_req_path", "/"), status, payload)
+
+        body = raw_body
+        encoding = ""
+        if prod_runtime.FLAGS.is_enabled("brotli_gzip_compression"):
+            body, encoding = prod_runtime.compress_response(raw_body, self.headers.get("Accept-Encoding", ""))
+
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
+        if hasattr(self, "_traceparent") and prod_runtime.FLAGS.is_enabled("opentelemetry_tracing"):
+            self.send_header("traceparent", self._traceparent)
+        if getattr(self, "_idempotent_replay", False):
+            self.send_header("X-Idempotent-Replay", "true")
+        if hasattr(self, "_rate_remaining"):
+            self.send_header("X-RateLimit-Remaining", str(self._rate_remaining))
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
         self._cors()
         self.end_headers()
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        if hasattr(self, "_req_start") and prod_runtime.FLAGS.is_enabled("opentelemetry_tracing"):
+            dur_ms = (time.monotonic() - self._req_start) * 1000.0
+            prod_runtime.TELEMETRY.record_request(
+                getattr(self, "_req_method", "GET"),
+                getattr(self, "_req_path", "/"),
+                status,
+                dur_ms,
+                getattr(self, "_trace_id", ""),
+                getattr(self, "_span_id", ""),
+            )
 
     def _bytes(self, body: bytes, content_type: str, status: int = 200, cache_control: str = "no-store") -> None:
+        import hashlib as _hl
+
+        etag = f'"{_hl.sha256(body).hexdigest()[:16]}"'
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if inm and inm == etag and status == 200:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self._cors()
+            self.end_headers()
+            return
+
+        out = body
+        encoding = ""
+        if prod_runtime.FLAGS.is_enabled("brotli_gzip_compression") and (
+            content_type.startswith(("text/", "application/javascript", "application/json", "image/svg"))
+        ):
+            out, encoding = prod_runtime.compress_response(body, self.headers.get("Accept-Encoding", ""))
+
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(out)))
         self.send_header("Cache-Control", cache_control)
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self._cors()
         self.end_headers()
         try:
-            self.wfile.write(body)
+            self.wfile.write(out)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -1037,24 +1659,34 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+        self._init_request_ctx("GET", path)
         if not self._require_api_auth(path):
             return
+        if not self._rate_limit_or_429(path):
+            return
 
-        if path in ("/health", "/v1/health", "/api/health"):
+        if path in ("/health", "/v1/health", "/api/health", "/v1/health/live"):
             return self._json({"status": "ok", "mode": "ops-lite", "uptime_s": int(time.time() - STARTED)})
+        if path == "/v1/health/ready":
+            with prod_runtime.DB_POOL.connection() as con:
+                con.execute("SELECT 1").fetchone()
+            return self._json({"status": "ready", "db_pool": prod_runtime.DB_POOL.stats(), "cache": prod_runtime.CACHE.stats()})
         if path == "/v1/info":
             keys = _load_keys()
             default_m = (
-                keys.get("ANTHROPIC_MODEL")
-                or ("llama-3.3-70b-versatile" if keys.get("GROQ_API_KEY") else "")
-                or (GEMINI_CHAT_MODELS[0] if keys.get("GEMINI_API_KEY") else "")
-                or (OPENAI_CHAT_MODELS[0] if keys.get("OPENAI_API_KEY") else "")
-                or (OPENROUTER_CHAT_MODELS[0] if keys.get("OPENROUTER_API_KEY") else "")
-                or "meta/llama-3.3-70b-instruct"
+                keys.get("DHIYAMI_DEFAULT_MODEL")
+                or ( _csv_models(keys, "EKOAHAM_MODELS", EKOAHAM_CHAT_MODELS)[0] if keys.get("EKOAHAM_API_KEY") and keys.get("EKOAHAM_BASE_URL") else "" )
+                or keys.get("ANTHROPIC_MODEL")
+                or (_csv_models(keys, "GROQ_MODELS", GROQ_CHAT_MODELS)[0] if keys.get("GROQ_API_KEY") else "")
+                or (_csv_models(keys, "OLLAMA_MODELS", OLLAMA_CHAT_MODELS)[0] if keys.get("OLLAMA_API_KEY") else "")
+                or (_csv_models(keys, "GEMINI_MODELS", GEMINI_CHAT_MODELS)[0] if keys.get("GEMINI_API_KEY") else "")
+                or (_csv_models(keys, "OPENAI_MODELS", OPENAI_CHAT_MODELS)[0] if keys.get("OPENAI_API_KEY") else "")
+                or (_csv_models(keys, "OPENROUTER_MODELS", OPENROUTER_CHAT_MODELS)[0] if keys.get("OPENROUTER_API_KEY") else "")
+                or _csv_models(keys, "NVIDIA_MODELS", NVIDIA_CHAT_MODELS)[0]
             )
             return self._json({
                 "model": default_m,
-                "engine": "multi-provider (groq/gemini/openai/openrouter/nvidia/anthropic)",
+                "engine": "multi-provider (ekoaham/groq/ollama/nvidia/gemini/openai/openrouter/anthropic)",
                 "agent": "Dhiyami",
                 "version": "2.0.0-unified",
                 "uptime_s": int(time.time() - STARTED),
@@ -1075,13 +1707,17 @@ class Handler(BaseHTTPRequestHandler):
             keys = _load_keys()
             models: list[dict[str, Any]] = []
             provider_models = [
-                ("GROQ_API_KEY", GROQ_CHAT_MODELS, "groq"),
-                ("GEMINI_API_KEY", GEMINI_CHAT_MODELS, "gemini"),
-                ("OPENAI_API_KEY", OPENAI_CHAT_MODELS, "openai"),
-                ("OPENROUTER_API_KEY", OPENROUTER_CHAT_MODELS, "openrouter"),
-                ("NVIDIA_API_KEY", ["meta/llama-3.3-70b-instruct"], "nvidia"),
+                ("EKOAHAM_API_KEY", _csv_models(keys, "EKOAHAM_MODELS", EKOAHAM_CHAT_MODELS), "ekoaham"),
+                ("GROQ_API_KEY", _csv_models(keys, "GROQ_MODELS", GROQ_CHAT_MODELS), "groq"),
+                ("OLLAMA_API_KEY", _csv_models(keys, "OLLAMA_MODELS", OLLAMA_CHAT_MODELS), "ollama"),
+                ("GEMINI_API_KEY", _csv_models(keys, "GEMINI_MODELS", GEMINI_CHAT_MODELS), "gemini"),
+                ("OPENAI_API_KEY", _csv_models(keys, "OPENAI_MODELS", OPENAI_CHAT_MODELS), "openai"),
+                ("OPENROUTER_API_KEY", _csv_models(keys, "OPENROUTER_MODELS", OPENROUTER_CHAT_MODELS), "openrouter"),
+                ("NVIDIA_API_KEY", _csv_models(keys, "NVIDIA_MODELS", NVIDIA_CHAT_MODELS), "nvidia"),
             ]
             for env_k, m_list, owner in provider_models:
+                if owner == "ekoaham" and not keys.get("EKOAHAM_BASE_URL"):
+                    continue
                 if keys.get(env_k):
                     for m_id in m_list:
                         if not any(x["id"] == m_id for x in models):
@@ -1107,11 +1743,13 @@ class Handler(BaseHTTPRequestHandler):
             keys = _load_keys()
             active_providers = [
                 p for p, ok in (
+                    ("ekoaham", bool(keys.get("EKOAHAM_API_KEY") and keys.get("EKOAHAM_BASE_URL"))),
                     ("groq", bool(keys.get("GROQ_API_KEY"))),
+                    ("ollama", bool(keys.get("OLLAMA_API_KEY"))),
+                    ("nvidia", bool(keys.get("NVIDIA_API_KEY"))),
                     ("gemini", bool(keys.get("GEMINI_API_KEY"))),
                     ("openai", bool(keys.get("OPENAI_API_KEY"))),
                     ("openrouter", bool(keys.get("OPENROUTER_API_KEY"))),
-                    ("nvidia", bool(keys.get("NVIDIA_API_KEY"))),
                     ("anthropic", bool(keys.get("ANTHROPIC_AUTH_TOKEN"))),
                 ) if ok
             ]
@@ -1137,10 +1775,57 @@ class Handler(BaseHTTPRequestHandler):
                 "bugbounty": None,
             })
         if path == "/v1/ops/mode":
-            return self._json({"prefs": _load_prefs(), "modes": MODES, "voice_profiles": VOICE_PROFILES})
+            return self._json({
+                "prefs": _load_prefs(),
+                "modes": MODES,
+                "voice_profiles": VOICE_PROFILES,
+                "clones": voice_clone_helper.list_clones(),
+            })
+        if path == "/v1/dhiyami/voices/catalog":
+            keys = _load_keys()
+            q = (qs.get("q") or [""])[0]
+            g = (qs.get("gender") or [""])[0]
+            prov = (qs.get("provider") or ["all"])[0]
+            voices = voice_clone_helper.get_catalog(keys, _find_edge_python(), query=q, gender=g, provider=prov)
+            return self._json({
+                "count": len(voices),
+                "voices": voices,
+                "clones": voice_clone_helper.list_clones(),
+                "prefs": _load_prefs(),
+                "keysConfigured": {
+                    "elevenlabs": bool(keys.get("ELEVENLABS_API_KEY")),
+                    "cartesia": bool(keys.get("CARTESIA_API_KEY")),
+                    "openai": bool(keys.get("OPENAI_API_KEY")),
+                    "edge": bool(_find_edge_python()),
+                },
+            })
+        if path == "/v1/dhiyami/voices/clones":
+            return self._json({"clones": voice_clone_helper.list_clones()})
+        if path.startswith("/v1/dhiyami/voices/clones/") and path.endswith("/demo"):
+            cid = urllib.parse.unquote(path.split("/")[5] if len(path.split("/")) > 5 else "")
+            if not re.fullmatch(r"vc_[0-9a-f]{4,16}", cid):
+                return self._json({"detail": "Invalid clone ID"}, 400)
+            demo_path = voice_clone_helper.DEMOS_DIR / f"{cid}.wav"
+            if not demo_path.is_file():
+                return self._json({"detail": "Demo audio not found"}, 404)
+            return self._bytes(demo_path.read_bytes(), "audio/wav")
         if path == "/v1/ops/tools":
-            cat = _build_catalog()
-            return self._json({"count": len(cat), "tools": cat})
+            cat_q = (qs.get("category") or [""])[0].strip().lower()
+            search_q = (qs.get("q") or [""])[0].strip().lower()
+            lim_raw = (qs.get("limit") or [""])[0].strip()
+            off_raw = (qs.get("offset") or ["0"])[0].strip()
+            cat = prod_runtime.CACHE.get_json("tools_catalog") if prod_runtime.FLAGS.is_enabled("redis_cache") else None
+            if cat is None:
+                cat = _build_catalog()
+                if prod_runtime.FLAGS.is_enabled("redis_cache"):
+                    prod_runtime.CACHE.set_json("tools_catalog", cat, ttl_s=30.0)
+            filtered = [
+                t for t in cat
+                if (not cat_q or cat_q == "all" or str(t.get("category", "")).lower() == cat_q)
+                and (not search_q or search_q in f"{t.get('name','')} {t.get('description','')} {t.get('group','')}".lower())
+            ]
+            paged, page_meta = prod_runtime.paginate_list(filtered, limit=int(lim_raw) if lim_raw else None, offset=int(off_raw or 0))
+            return self._json({"count": len(paged), "total": len(filtered), "pagination": page_meta, "tools": paged})
         if path == "/v1/ops/custom-tools":
             t = custom_tools.list_tools(include_disabled=True)
             return self._json({"count": len(t), "tools": t})
@@ -1154,12 +1839,50 @@ class Handler(BaseHTTPRequestHandler):
                 kind=(qs.get("kind") or [""])[0],
                 tag=(qs.get("tag") or [""])[0],
             )
-            return self._json({"count": len(items), "stats": research_vault.stats(), "items": items})
+            lim_raw = (qs.get("limit") or [""])[0].strip()
+            off_raw = (qs.get("offset") or ["0"])[0].strip()
+            paged, page_meta = prod_runtime.paginate_list(items, limit=int(lim_raw) if lim_raw else None, offset=int(off_raw or 0))
+            return self._json({"count": len(paged), "total": len(items), "pagination": page_meta, "stats": research_vault.stats(), "items": paged})
+        if path == "/v1/ops/telemetry":
+            return self._json({
+                "ok": True,
+                "latency": prod_runtime.TELEMETRY.latency_summary(),
+                "cache": prod_runtime.CACHE.stats(),
+                "db_pool": prod_runtime.DB_POOL.stats(),
+                "circuits": prod_runtime.CIRCUITS.snapshot(),
+                "feature_flags": prod_runtime.FLAGS.all(),
+                "backups": prod_runtime.list_backups(prod_runtime.DB_POOL),
+                "jobs": prod_runtime.JOBS.list_jobs(limit=15),
+            })
+        if path == "/v1/ops/feature-flags":
+            return self._json({"ok": True, "flags": prod_runtime.FLAGS.all()})
+        if path == "/v1/ops/backups":
+            return self._json({"ok": True, "backups": prod_runtime.list_backups(prod_runtime.DB_POOL)})
+        if path == "/v1/ops/jobs":
+            return self._json({"ok": True, "jobs": prod_runtime.JOBS.list_jobs(limit=int((qs.get("limit") or ["30"])[0] or 30))})
+        if path == "/v1/ops/rls/items":
+            actor = (self.headers.get("X-Dhiyami-User") or "guest").strip()
+            role = (self.headers.get("X-Dhiyami-Role") or "viewer").strip().lower()
+            lim = int((qs.get("limit") or ["20"])[0] or 20)
+            off = int((qs.get("offset") or ["0"])[0] or 0)
+            return self._json({"ok": True, **prod_runtime.DB_POOL.rls_list(actor, role, limit=lim, offset=off)})
         if path == "/v1/ops/automations":
             jobs = ops_automations.list_jobs()
             return self._json({"count": len(jobs), "jobs": jobs, "presets": ops_automations.list_presets()})
         if path == "/v1/ops/agents":
             return self._json(multi_agent.list_state())
+        if path == "/v1/ops/agents/groups":
+            grps = multi_agent.list_groups()
+            return self._json({"count": len(grps), "groups": grps})
+        if path == "/v1/ops/agents/reports":
+            reps = multi_agent.list_reports()
+            return self._json({"count": len(reps), "reports": reps})
+        if path.startswith("/v1/ops/agents/report/"):
+            mid = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+            try:
+                return self._json(multi_agent.build_mission_report(mid))
+            except KeyError as exc:
+                return self._json({"detail": str(exc)}, 404)
         if path == "/v1/ops/reminders":
             rems = _load_json(REMINDERS_PATH, [])
             return self._json({"count": len(rems), "reminders": rems})
@@ -1173,10 +1896,14 @@ class Handler(BaseHTTPRequestHandler):
         # --- 3D System Graph, Real Icons & AI Software Profiler ---
         if path == "/v1/ops/system-graph":
             return self._json(
-                system_graph_helper.build_system_graph(
-                    ACTIONS[:24],
-                    ops_automations.list_jobs(),
-                    multi_agent.list_state(),
+                _ttl_cached(
+                    "system_graph",
+                    2.5,
+                    lambda: system_graph_helper.build_system_graph(
+                        ACTIONS[:24],
+                        ops_automations.list_jobs(),
+                        multi_agent.list_state(),
+                    ),
                 )
             )
         if path == "/v1/ops/app-icon":
@@ -1216,7 +1943,15 @@ class Handler(BaseHTTPRequestHandler):
 
         # --- AURA Unified Architecture, Digitalisation, Memory, KB & ROE ---
         if path == "/v1/aura/architecture":
-            return self._json(aura_bridge_helper.get_unified_architecture_snapshot(actions_count=len(ACTIONS)))
+            return self._json(
+                _ttl_cached(
+                    f"aura_arch:{len(ACTIONS)}",
+                    2.5,
+                    lambda: aura_bridge_helper.get_unified_architecture_snapshot(actions_count=len(ACTIONS)),
+                )
+            )
+        if path == "/v1/dhiyami/accessibility":
+            return self._json({"adhd": bool(_load_prefs().get("accessibility_adhd", False))})
         if path == "/v1/aura/digitalisation/scan":
             return self._json({"docs": aura_bridge_helper.list_digitalisation_docs()})
         if path == "/v1/aura/memories":
@@ -1237,7 +1972,7 @@ class Handler(BaseHTTPRequestHandler):
                 "enrolled": st.get("voiceEnrolled", False),
                 "enrolledAt": st.get("voiceEnrolledAt"),
                 "lines": st.get("lines") or biometric_auth_helper.VOICE_LINES,
-                "profile": _load_prefs().get("voice_profile", "jarvis"),
+                "profile": _load_prefs().get("voice_profile", "Urvashi"),
                 "authMode": st.get("authMode", "off"),
                 "authorized": st.get("authorized", True),
             })
@@ -1292,22 +2027,30 @@ class Handler(BaseHTTPRequestHandler):
                 "detail": "Groq Whisper-v3-Turbo STT ready." if has_groq else "No GROQ_API_KEY configured.",
             })
         if path == "/v1/speech/tts/health":
+            has_neural = bool(_find_edge_python())
             has_espeak = bool(shutil.which("espeak-ng"))
             return self._json({
-                "available": has_espeak,
-                "backend": "espeak-ng" if has_espeak else "browser",
-                "detail": "espeak-ng WAV synthesis ready." if has_espeak else "Using browser speechSynthesis.",
+                "available": has_neural or has_espeak,
+                "backend": "edge-tts" if has_neural else ("espeak-ng" if has_espeak else "browser"),
+                "detail": (
+                    "Natural human neural speech ready (Lady, Girl, and Man voices)."
+                    if has_neural
+                    else ("Offline espeak-ng fallback ready." if has_espeak else "Using browser speechSynthesis.")
+                ),
             })
 
         if path == "/v1/recommended-model":
             keys = _load_keys()
             rec = (
-                keys.get("ANTHROPIC_MODEL")
-                or ("llama-3.3-70b-versatile" if keys.get("GROQ_API_KEY") else "")
-                or (GEMINI_CHAT_MODELS[0] if keys.get("GEMINI_API_KEY") else "")
-                or (OPENAI_CHAT_MODELS[0] if keys.get("OPENAI_API_KEY") else "")
-                or (OPENROUTER_CHAT_MODELS[0] if keys.get("OPENROUTER_API_KEY") else "")
-                or "meta/llama-3.3-70b-instruct"
+                keys.get("DHIYAMI_DEFAULT_MODEL")
+                or (_csv_models(keys, "EKOAHAM_MODELS", EKOAHAM_CHAT_MODELS)[0] if keys.get("EKOAHAM_API_KEY") and keys.get("EKOAHAM_BASE_URL") else "")
+                or keys.get("ANTHROPIC_MODEL")
+                or (_csv_models(keys, "GROQ_MODELS", GROQ_CHAT_MODELS)[0] if keys.get("GROQ_API_KEY") else "")
+                or (_csv_models(keys, "OLLAMA_MODELS", OLLAMA_CHAT_MODELS)[0] if keys.get("OLLAMA_API_KEY") else "")
+                or (_csv_models(keys, "GEMINI_MODELS", GEMINI_CHAT_MODELS)[0] if keys.get("GEMINI_API_KEY") else "")
+                or (_csv_models(keys, "OPENAI_MODELS", OPENAI_CHAT_MODELS)[0] if keys.get("OPENAI_API_KEY") else "")
+                or (_csv_models(keys, "OPENROUTER_MODELS", OPENROUTER_CHAT_MODELS)[0] if keys.get("OPENROUTER_API_KEY") else "")
+                or _csv_models(keys, "NVIDIA_MODELS", NVIDIA_CHAT_MODELS)[0]
             )
             return self._json({"model": rec, "reason": "Best configured cloud provider"})
         if path == "/v1/approvals/pending":
@@ -1478,10 +2221,18 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         ctype = self.headers.get("Content-Type", "")
+        self._init_request_ctx("POST", path)
         if not self._guard_state_change():
             return
         if not self._require_api_auth(path):
             return
+        if not self._rate_limit_or_429(path):
+            return
+        if self._idempotency_key and prod_runtime.FLAGS.is_enabled("idempotency_keys"):
+            cached_idemp = prod_runtime.IDEMPOTENCY.get(self._idempotency_key, path)
+            if cached_idemp is not None:
+                self._idempotent_replay = True
+                return self._json(cached_idemp["body"], int(cached_idemp.get("status", 200)))
 
         # --- Binary / Multipart endpoints ---
         if path == "/v1/speech/transcribe":
@@ -1527,6 +2278,46 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(res)
             except Exception as exc:
                 return self._json({"owner": True, "score": None, "detail": str(exc)})
+
+        if path == "/v1/dhiyami/voices/clone" and "multipart/form-data" in ctype:
+            raw = self._raw_body()
+            parts = _parse_multipart_parts(raw, ctype)
+            fields: dict[str, str] = {}
+            audio_bytes = b""
+            audio_name = "demo.webm"
+            for field_name, fname, _m, fbytes in parts:
+                if field_name == "audio" and fbytes:
+                    audio_bytes = fbytes
+                    audio_name = fname or "demo.webm"
+                elif field_name in ("name", "gender", "accent", "elevenlabsApiKey", "cartesiaApiKey"):
+                    fields[field_name] = fbytes.decode("utf-8", errors="replace").strip()
+            if not audio_bytes:
+                return self._json({"detail": "No voice demo audio uploaded or recorded."}, 400)
+            key_updates: dict[str, str] = {}
+            if fields.get("elevenlabsApiKey"):
+                key_updates["ELEVENLABS_API_KEY"] = fields["elevenlabsApiKey"]
+            if fields.get("cartesiaApiKey"):
+                key_updates["CARTESIA_API_KEY"] = fields["cartesiaApiKey"]
+            if key_updates:
+                _save_env_keys(updates=key_updates)
+            try:
+                rec = voice_clone_helper.clone_voice_from_demo(
+                    audio_bytes,
+                    audio_name,
+                    fields.get("name") or "My Cloned Voice",
+                    gender=fields.get("gender") or "auto",
+                    accent=fields.get("accent") or "us",
+                    keys=_load_keys(),
+                )
+                prefs = _load_prefs()
+                prefs["voice_profile"] = f"clone:{rec['id']}"
+                _save_json(PREFS_PATH, prefs)
+                with _SYNTH_LOCK:
+                    _SYNTH_CACHE.clear()
+                _log("voice_clone", f"cloned {rec['name']} ({rec['backend']}, F0={rec['f0Hz']}Hz)", channel="ops")
+                return self._json({"ok": True, "clone": rec, "prefs": prefs}, 201)
+            except Exception as exc:
+                return self._json({"detail": f"Voice clone failed: {exc}"}, 400)
 
         if path == "/v1/aura/digitalisation/scan" and "multipart/form-data" in ctype:
             raw = self._raw_body()
@@ -1604,14 +2395,63 @@ class Handler(BaseHTTPRequestHandler):
             _log("auth_policy", f"mode={res.get('authMode')}", channel="auth")
             return self._json(res)
 
-        # --- Local Speech Synthesis ---
+        # --- Local Speech Synthesis & Custom Internet Voice ID ---
+        if path == "/v1/dhiyami/voices/use-id":
+            vid = str(data.get("voiceId") or "").strip()
+            prov = str(data.get("provider") or "auto").strip().lower()
+            label = str(data.get("label") or "").strip()
+            key_updates = {}
+            for field, env_k in (
+                ("elevenlabsApiKey", "ELEVENLABS_API_KEY"),
+                ("cartesiaApiKey", "CARTESIA_API_KEY"),
+                ("openaiApiKey", "OPENAI_API_KEY"),
+            ):
+                val = str(data.get(field) or "").strip()
+                if val:
+                    key_updates[env_k] = val
+            if key_updates:
+                _save_env_keys(updates=key_updates)
+            if not vid:
+                return self._json({"detail": "voiceId is required"}, 400)
+            if vid.startswith("clone:"):
+                clone_rec = voice_clone_helper.get_clone(vid)
+                if not clone_rec:
+                    return self._json({"detail": "Cloned voice not found"}, 404)
+                prefs = _load_prefs()
+                prefs["voice_profile"] = vid
+                _save_json(PREFS_PATH, prefs)
+                with _SYNTH_LOCK:
+                    _SYNTH_CACHE.clear()
+                return self._json({"ok": True, "prefs": prefs, "clone": clone_rec})
+
+            inferred = voice_clone_helper.infer_provider(vid, prov)
+            keys = _load_keys()
+            try:
+                audio_test, mime_test = voice_clone_helper.synthesize_with_provider(
+                    "Hi, my internet voice is ready.", vid, inferred, keys, _find_edge_python()
+                )
+            except Exception as exc:
+                return self._json({"detail": str(exc), "provider": inferred, "voiceId": vid}, 400)
+
+            prefs = _load_prefs()
+            prefs["voice_profile"] = "custom"
+            prefs["custom_voice_id"] = vid
+            prefs["custom_voice_provider"] = inferred
+            prefs["custom_voice_label"] = label or f"{inferred}: {vid}"
+            _save_json(PREFS_PATH, prefs)
+            with _SYNTH_LOCK:
+                _SYNTH_CACHE.clear()
+            _log("voice_internet_id", f"provider={inferred} id={vid}", channel="ops")
+            return self._json({"ok": True, "prefs": prefs, "testBytes": len(audio_test), "mime": mime_test})
+
         if path in ("/v1/dhiyami/speak", "/v1/speech/synthesize"):
             text = str(data.get("text") or "").strip()
-            prof = str(data.get("profile") or _load_prefs().get("voice_profile") or "jarvis")
-            wav = _synthesize_espeak_wav(text, prof)
-            if wav is None:
-                return self._json({"detail": "espeak-ng unavailable on host"}, 503)
-            return self._bytes(wav, "audio/wav")
+            prof = str(data.get("profile") or _load_prefs().get("voice_profile") or "aria")
+            synth = _synthesize_speech_audio(text, prof)
+            if synth is None:
+                return self._json({"detail": "TTS unavailable on host"}, 503)
+            audio_bytes, mime = synth
+            return self._bytes(audio_bytes, mime)
 
         # --- Hand Gesture Config, Execute & Point Loupe ---
         if path == "/v1/ops/hand-gesture/config":
@@ -1744,17 +2584,72 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "audit": entry})
 
         # --- Core Ops & Tools ---
+        if path == "/v1/dhiyami/accessibility":
+            prefs = _load_prefs()
+            prefs["accessibility_adhd"] = bool(data.get("adhd", False))
+            _save_json(PREFS_PATH, prefs)
+            _log("accessibility_adhd", f"adhd={prefs['accessibility_adhd']}", channel="ops")
+            return self._json({"ok": True, "adhd": prefs["accessibility_adhd"]})
         if path == "/v1/ops/mode":
             prefs = _load_prefs()
-            for k in ("mode", "voice_profile", "sound_cues"):
+            for k in ("mode", "voice_profile", "sound_cues", "accessibility_adhd"):
                 if k in data:
                     prefs[k] = data[k]
             _save_json(PREFS_PATH, prefs)
             _log("mode_switch", f"mode={prefs['mode']} voice={prefs['voice_profile']}")
             return self._json({"ok": True, "prefs": prefs})
+        if path == "/v1/ops/feature-flags":
+            role = (self.headers.get("X-Dhiyami-Role") or "admin").strip().lower()
+            if not prod_runtime.check_rbac(role, "ops:write"):
+                return self._json({"detail": "Forbidden: insufficient RBAC permissions"}, 403)
+            flag = str(data.get("flag") or "").strip()
+            if flag:
+                flags = prod_runtime.FLAGS.set_flag(flag, bool(data.get("enabled", True)))
+            else:
+                flags = prod_runtime.FLAGS.all()
+            return self._json({"ok": True, "flags": flags})
+        if path == "/v1/ops/backups/create":
+            role = (self.headers.get("X-Dhiyami-Role") or "admin").strip().lower()
+            if not prod_runtime.check_rbac(role, "backup:create"):
+                return self._json({"detail": "Forbidden: insufficient RBAC permissions"}, 403)
+            res = prod_runtime.create_verified_backup(prod_runtime.DB_POOL)
+            _log("backup_create", f"{res['backup_file']} ({res['compressed_bytes']} B)", channel="ops")
+            return self._json(res)
+        if path == "/v1/ops/jobs/enqueue":
+            kind = str(data.get("kind") or "backup").strip()
+            job = prod_runtime.JOBS.enqueue(kind, dict(data.get("payload") or {}))
+            return self._json({"ok": True, "job": job})
+        if path == "/v1/ops/rls/items":
+            actor = (self.headers.get("X-Dhiyami-User") or "guest").strip()
+            kind = str(data.get("kind") or "note").strip()
+            item = prod_runtime.DB_POOL.rls_insert(f"rls_{int(time.time()*1000)}_{os.getpid()}", actor, kind, dict(data.get("payload") or {"title": str(data.get("title") or "Item")}))
+            return self._json({"ok": True, "item": item})
+        if path == "/v1/auth/password/hash":
+            try:
+                hashed = prod_runtime.hash_password(str(data.get("password") or ""))
+                return self._json({"ok": True, "hash": hashed})
+            except ValueError as exc:
+                return self._json({"detail": str(exc)}, 400)
+        if path == "/v1/auth/password/verify":
+            ok = prod_runtime.verify_password(str(data.get("password") or ""), str(data.get("hash") or ""))
+            cookie = prod_runtime.format_secure_cookie("dhiyami_session", f"sess_{secrets.token_hex(8)}") if ok else ""
+            return self._json({"ok": True, "verified": ok}, set_cookie=cookie)
+        if path == "/v1/auth/2fa/setup":
+            sec = prod_runtime.generate_totp_secret()
+            acc = str(data.get("account") or "owner@dhiyami.local")
+            return self._json({"ok": True, "secret": sec, "otpauth_uri": prod_runtime.totp_uri(sec, acc)})
+        if path == "/v1/auth/2fa/verify":
+            ok = prod_runtime.verify_totp(str(data.get("secret") or ""), str(data.get("code") or ""))
+            return self._json({"ok": True, "verified": ok})
+        if path == "/v1/webhooks/verify-signature":
+            raw_p = json.dumps(data.get("payload") or {}, separators=(",", ":")).encode("utf-8") if not isinstance(data.get("rawPayload"), str) else data["rawPayload"].encode("utf-8")
+            sig = str(data.get("signature") or self.headers.get("X-Dhiyami-Signature-256") or "")
+            sec = str(data.get("secret") or os.environ.get("DHIYAMI_WEBHOOK_SECRET") or "")
+            return self._json({"ok": True, "valid": prod_runtime.verify_webhook_signature(raw_p, sig, sec)})
         if path == "/v1/ops/custom-tools":
             try:
                 saved = custom_tools.save_tool(data)
+                prod_runtime.CACHE.invalidate("tools_catalog")
                 _log("custom_tool_save", saved["name"])
                 return self._json({"ok": True, "tool": saved})
             except ValueError as exc:
@@ -1782,6 +2677,10 @@ class Handler(BaseHTTPRequestHandler):
                 runner = specialist_tools.run_structured
             elif name in cyber_defense_tools.NAMES:
                 runner = cyber_defense_tools.run_structured
+            elif name in cyber_arsenal_pack.NAMES:
+                runner = cyber_arsenal_pack.run_structured
+            elif name in aiml_arsenal_pack.NAMES:
+                runner = aiml_arsenal_pack.run_structured
             else:
                 return self._json({"detail": f"Unknown specialist tool: {name}"}, 404)
             t0 = time.time()
@@ -1836,10 +2735,25 @@ class Handler(BaseHTTPRequestHandler):
                 out = multi_agent.dispatch_ai_swarm(
                     str(data.get("goal") or ""),
                     data.get("agent_ids"),
+                    target=str(data.get("target") or ""),
                     include_synthesis=bool(data.get("include_synthesis", True)),
                     run_tools=bool(data.get("run_tools", True)),
                 )
                 _log("ai_swarm_launch", f"{len(out['task_ids'])} AI agent(s)")
+                return self._json(out)
+            except ValueError as exc:
+                return self._json({"detail": str(exc)}, 400)
+        if path == "/v1/ops/agents/group-run":
+            try:
+                out = multi_agent.dispatch_group_swarm(
+                    str(data.get("goal") or ""),
+                    groups=list(data.get("groups") or []),
+                    category=str(data.get("category") or ""),
+                    target=str(data.get("target") or ""),
+                    include_synthesis=bool(data.get("include_synthesis", True)),
+                    run_tools=bool(data.get("run_tools", True)),
+                )
+                _log("ai_group_swarm_launch", f"{len(out['task_ids'])} grouped agent(s)")
                 return self._json(out)
             except ValueError as exc:
                 return self._json({"detail": str(exc)}, 400)
@@ -1927,8 +2841,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             msgs = list(data.get("messages") or [])
             last_user = next((str(m.get("content") or "") for m in reversed(msgs) if m.get("role") == "user"), "")
+            mode_id, _ = _detect_and_apply_behavior_request(last_user)
             os_reply = _try_execute_os_command(last_user)
-            mode_id = str(_load_prefs().get("mode", "default"))
             req_model = str(data.get("model") or "")
             want_stream = bool(data.get("stream", False))
 
@@ -2034,17 +2948,45 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             msgs = list(data.get("messages") or [])
             last_user = next((str(m.get("content") or "") for m in reversed(msgs) if m.get("role") == "user"), "")
+            mode_id, _ = _detect_and_apply_behavior_request(last_user)
             os_reply = _try_execute_os_command(last_user)
             if os_reply is not None:
-                text, label, ms = os_reply, "dhiyami-os-executor", 4
                 _log("voice_os_exec", f"{last_user[:40]} -> {os_reply[:60]}", channel="voice")
+                self.wfile.write(_apply_persona_tags(os_reply).encode("utf-8"))
+                self.wfile.flush()
             else:
-                text, label, ms = _call_llm_failover(msgs, mode_id)
-                _log("voice_reply", f"{label} ({ms}ms)")
-            if label == "error":
-                self.wfile.write(b'\x1e{"type":"error"}\n')
-            self.wfile.write(text.encode("utf-8"))
-            self.wfile.flush()
+                clean_msgs = [
+                    {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
+                    for m in msgs[-10:]
+                    if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()
+                ] or [{"role": "user", "content": last_user or "Hello"}]
+                sys_msg = _system_prompt(mode_id)
+                if last_user and len(last_user) >= 18 and re.search(r"\b(file|doc|memory|note|book|project|workspace|kb|remember|earlier|pentest|security)\b", last_user, re.I):
+                    try:
+                        rec = aura_bridge_helper.hybrid_recall_context(last_user, llm_runner=None)
+                        ctx_blk = str(rec.get("contextBlock") or "").strip()
+                        if ctx_blk:
+                            sys_msg += f"\n\n[Relevant Workspace Context]\n{ctx_blk[:700]}"
+                    except Exception:
+                        pass
+                voice_max = 900 if mode_id in ("coder", "aiml", "cyber", "research") else 320
+                cands = _build_llm_candidates(_load_keys(), sys_msg, clean_msgs, max_tokens=voice_max)
+
+                def _write_voice_delta(delta: str, _mdl: str) -> None:
+                    self.wfile.write(delta.encode("utf-8"))
+                    self.wfile.flush()
+
+                streamed = _stream_openai_candidates(cands, _write_voice_delta, timeout=30)
+                if streamed is not None:
+                    _full_t, label, ms = streamed
+                    _log("voice_reply", f"{label} ({ms}ms stream)")
+                else:
+                    text, label, ms = _call_llm_failover(msgs, mode_id)
+                    _log("voice_reply", f"{label} ({ms}ms)")
+                    if label == "error":
+                        self.wfile.write(b'\x1e{"type":"error"}\n')
+                    self.wfile.write(_apply_persona_tags(text).encode("utf-8"))
+                    self.wfile.flush()
             return
 
         if path.startswith("/v1/tools/") and path.endswith("/credentials"):
@@ -2246,16 +3188,18 @@ class Handler(BaseHTTPRequestHandler):
             if not req_models:
                 keys = _load_keys()
                 auto_m = []
+                if keys.get("EKOAHAM_API_KEY") and keys.get("EKOAHAM_BASE_URL"):
+                    auto_m.append(_csv_models(keys, "EKOAHAM_MODELS", EKOAHAM_CHAT_MODELS)[0])
                 if keys.get("GROQ_API_KEY"):
-                    auto_m.append(GROQ_CHAT_MODELS[0])
-                if keys.get("GEMINI_API_KEY"):
-                    auto_m.append(GEMINI_CHAT_MODELS[0])
-                if keys.get("OPENAI_API_KEY"):
-                    auto_m.append(OPENAI_CHAT_MODELS[0])
-                if keys.get("OPENROUTER_API_KEY"):
-                    auto_m.append(OPENROUTER_CHAT_MODELS[0])
+                    auto_m.append(_csv_models(keys, "GROQ_MODELS", GROQ_CHAT_MODELS)[0])
+                if keys.get("OLLAMA_API_KEY"):
+                    auto_m.append(_csv_models(keys, "OLLAMA_MODELS", OLLAMA_CHAT_MODELS)[0])
                 if keys.get("NVIDIA_API_KEY"):
-                    auto_m.append(NVIDIA_CHAT_MODELS[0])
+                    auto_m.append(_csv_models(keys, "NVIDIA_MODELS", NVIDIA_CHAT_MODELS)[0])
+                if keys.get("GEMINI_API_KEY"):
+                    auto_m.append(_csv_models(keys, "GEMINI_MODELS", GEMINI_CHAT_MODELS)[0])
+                if keys.get("OPENAI_API_KEY"):
+                    auto_m.append(_csv_models(keys, "OPENAI_MODELS", OPENAI_CHAT_MODELS)[0])
                 req_models = auto_m[:3] or ["default"]
             custom_cases = data.get("cases") if isinstance(data.get("cases"), list) and data["cases"] else None
 
@@ -2389,7 +3333,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     agent_ids = list(data.get("agentIds") or ["bounty_hunter_agent", "redteam_agent", "secops_scanner_agent"])
                     full_goal = goal or f"Run authorized pentest, OWASP red-team, and DevSecOps security triage for {target or 'this startup workspace'}"
-                    res = multi_agent.dispatch_ai_swarm(full_goal, agent_ids, include_synthesis=True, run_tools=True)
+                    res = multi_agent.dispatch_ai_swarm(full_goal, agent_ids, target=target, include_synthesis=True, run_tools=True)
                 _log("pentest_mission", f"{preset_id or 'custom-swarm'} dispatched", channel="security")
                 return self._json({"ok": True, "mission": res})
             except PermissionError as exc:
@@ -2402,7 +3346,8 @@ class Handler(BaseHTTPRequestHandler):
             api_secret = str(data.get("api_secret_key") or "").strip()
             if not api_key or not api_secret:
                 return self._json({"detail": "api_key_id and api_secret_key are required"}, 400)
-            st_code, raw_res = _sendblue_request(api_key, api_secret, "GET", "https://api.sendblue.co/api/v2/accounts/phone-numbers")
+            sb_base = (_load_keys().get("SENDBLUE_BASE_URL") or "https://api.sendblue.co").rstrip("/")
+            st_code, raw_res = _sendblue_request(api_key, api_secret, "GET", f"{sb_base}/api/v2/accounts/phone-numbers")
             if st_code >= 400:
                 return self._json({"detail": f"Sendblue rejected credentials (HTTP {st_code})"}, 400 if st_code in (401, 403) else 502)
             nums = [str(n.get("number") or n) for n in (raw_res.get("numbers") or raw_res.get("data") or [])] if isinstance(raw_res, dict) else []
@@ -2530,6 +3475,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/v1/dhiyami/voice":
             return self._json(biometric_auth_helper.forget_voice())
+        if path.startswith("/v1/dhiyami/voices/clones/"):
+            cid = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+            ok = voice_clone_helper.delete_clone(cid)
+            prefs = _load_prefs()
+            if ok and prefs.get("voice_profile") == f"clone:{cid}":
+                prefs["voice_profile"] = "aria"
+                _save_json(PREFS_PATH, prefs)
+            return self._json({"ok": ok, "deleted": cid, "prefs": prefs})
         if path == "/v1/dhiyami/auth/face":
             return self._json(biometric_auth_helper.forget_face())
         if path == "/v1/aura/digitalisation/scan":
@@ -2645,7 +3598,7 @@ def check_bind_safety(host: str, api_key: str) -> None:
 
 def main() -> None:
     _load_state()
-    port = int(os.environ.get("DHIYAMI_PORT") or "8000")
+    port = int(os.environ.get("DHIYAMI_PORT") or os.environ.get("Dhiyami_PORT") or "8000")
     host = os.environ.get("DHIYAMI_HOST") or "127.0.0.1"
     api_key = (
         os.environ.get("DHIYAMI_API_KEY") or _load_keys().get("DHIYAMI_API_KEY") or ""
@@ -2657,6 +3610,11 @@ def main() -> None:
             flush=True,
         )
     ops_automations.start()
+    threading.Thread(
+        target=lambda: voice_clone_helper.warm_edge_worker(_find_edge_python()),
+        name="tts-warm",
+        daemon=True,
+    ).start()
     server_cls = FastHTTPServerV6 if ":" in host else FastHTTPServer
     server_v4 = server_cls((host, port), Handler)
     servers: list[ThreadingHTTPServer] = [server_v4]

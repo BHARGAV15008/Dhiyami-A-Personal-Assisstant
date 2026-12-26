@@ -111,7 +111,7 @@ def sanity() -> None:
             "-i",
             "-l",
             "-P",
-            r"(?<![Oo]pen)(?<!OPEN)(?<!open-)(?<!Open-)jarvis",
+            r"(?<![Oo]pen)(?<!OPEN)(?<!open-)(?<!Open-)Urvashi",
             "--",
             ".",
             ":!LICENSE",
@@ -119,7 +119,7 @@ def sanity() -> None:
             ":!scripts/regress.py",
         ]
     )
-    check("no Jarvis traces", not r.stdout.strip(), r.stdout.strip()[:200])
+    check("no Urvashi traces", not r.stdout.strip(), r.stdout.strip()[:200])
     r = run([PY, "-c", "import dhiyami.server.app, dhiyami.dhiyami_desktop"])
     check("imports", r.returncode == 0, r.stderr.strip()[-200:])
 
