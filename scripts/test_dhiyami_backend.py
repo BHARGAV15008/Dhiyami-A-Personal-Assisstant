@@ -14,6 +14,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -180,6 +181,8 @@ class TestOpsDevServerHTTP(unittest.TestCase):
             mock.patch.object(ops_dev_server, "MEMORY_PATH", self.base / "memory.json"),
             mock.patch.object(ops_dev_server, "REMINDERS_PATH", self.base / "reminders.json"),
             mock.patch.object(ops_dev_server, "STATE_PATH", self.base / "ops_state.json"),
+            mock.patch.object(ops_dev_server.voice_clone_helper, "CLONES_PATH", self.base / "voice_clones.json"),
+            mock.patch.object(ops_dev_server.voice_clone_helper, "DEMOS_DIR", self.base / "voice_demos"),
             mock.patch.object(startup_studio_helper, "STARTUP_STATE_PATH", self.base / "startup_lab.json"),
             mock.patch.object(pentest_bounty_helper, "BOUNTY_STATE_PATH", self.base / "pentest_bounty.json"),
             mock.patch.object(pentest_bounty_helper, "BOOKS_DIR", self.base / "security_books"),
@@ -210,12 +213,17 @@ class TestOpsDevServerHTTP(unittest.TestCase):
             "OPENROUTER_API_KEY",
             "GROQ_API_KEY",
             "NVIDIA_API_KEY",
+            "OLLAMA_API_KEY",
+            "OLLAMA_BASE_URL",
+            "EKOAHAM_API_KEY",
+            "EKOAHAM_BASE_URL",
             "ANTHROPIC_AUTH_TOKEN",
             "TAVILY_API_KEY",
             "SENDBLUE_API_KEY",
             "SENDBLUE_API_SECRET",
         ):
             os.environ.pop(k, None)
+        ops_dev_server._KEYS_CACHE.update(path=None, sig=None, env_sig=None, keys={})
 
         self.httpd = ops_dev_server.ThreadingHTTPServer(("127.0.0.1", 0), ops_dev_server.Handler)
         self.port = self.httpd.server_address[1]
@@ -272,12 +280,17 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         os.environ["GEMINI_API_KEY"] = "gem-test"
         os.environ["OPENAI_API_KEY"] = "oai-test"
         os.environ["OPENROUTER_API_KEY"] = "or-test"
+        os.environ["EKOAHAM_BASE_URL"] = "https://ekoaham.com/v1"
+        os.environ["EKOAHAM_API_KEY"] = "eko-test"
+        os.environ["OLLAMA_API_KEY"] = "oll-test"
         status, mods = self._req("/v1/models", headers={"Authorization": "Bearer secret-token-123"})
         self.assertEqual(status, 200)
         ids = {m["id"] for m in mods["data"]}
         self.assertIn("gemini-2.5-flash", ids)
         self.assertIn("gpt-4o-mini", ids)
         self.assertIn("google/gemini-2.5-flash", ids)
+        self.assertIn("claude-sonnet-5-5", ids)
+        self.assertIn("kimi-k3.1-pro", ids)
 
         cands = ops_dev_server._build_llm_candidates(
             ops_dev_server._load_keys(),
@@ -288,6 +301,8 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         self.assertIn("gemini/gemini-2.5-flash", labels)
         self.assertIn("openai/gpt-4o-mini", labels)
         self.assertIn("openrouter/google/gemini-2.5-flash", labels)
+        self.assertIn("ekoaham/claude-sonnet-5-5", labels)
+        self.assertIn("ollama/kimi-k3.1-pro", labels)
 
     def test_credentials_approvals_memory_index_and_managed_agents(self) -> None:
         # Tool credentials save -> status (boolean only) -> delete
@@ -686,11 +701,413 @@ class TestOpsDevServerHTTP(unittest.TestCase):
         agent_ids = {a["id"] for a in ma["agents"]}
         self.assertTrue({"bounty_hunter_agent", "redteam_agent", "secops_scanner_agent"}.issubset(agent_ids))
 
+        # 6. Verify 25+ Cybersecurity/Hacking agents, 15+ AI/ML agents, 100+ Cyber tools, 50+ AI/ML tools + real execution + grouped reporting
+        st_ops, ops_ag = self._req("/v1/ops/agents")
+        self.assertEqual(st_ops, 200)
+        cyber_agents = [a for a in ops_ag["agents"] if a.get("category") == "cyber"]
+        aiml_agents = [a for a in ops_ag["agents"] if a.get("category") == "aiml"]
+        self.assertGreaterEqual(len(cyber_agents), 25)
+        self.assertGreaterEqual(len(aiml_agents), 15)
+        self.assertTrue(all(a.get("group") for a in ops_ag["agents"]))
+        self.assertGreaterEqual(ops_ag["tools_summary"]["cyber_tools"], 100)
+        self.assertGreaterEqual(ops_ag["tools_summary"]["aiml_tools"], 50)
+
+        st_tools, cat_res = self._req("/v1/ops/tools")
+        self.assertEqual(st_tools, 200)
+        cyber_tools = [t for t in cat_res["tools"] if t.get("category") == "cyber"]
+        aiml_tools = [t for t in cat_res["tools"] if t.get("category") == "aiml"]
+        self.assertGreaterEqual(len(cyber_tools), 100)
+        self.assertGreaterEqual(len(aiml_tools), 50)
+
+        # Execute ALL 105 cyber_arsenal_pack tools & ALL 56 aiml_arsenal_pack tools to prove every single one works cleanly
+        from dhiyami.server import aiml_arsenal_pack, cyber_arsenal_pack
+        self.assertGreaterEqual(len(cyber_arsenal_pack.NAMES), 100)
+        self.assertGreaterEqual(len(aiml_arsenal_pack.NAMES), 50)
+        for tn in sorted(cyber_arsenal_pack.NAMES):
+            out_t = cyber_arsenal_pack.run_structured(tn, {"text": "test sample config", "path": str(ROOT / "src" / "dhiyami" / "server")})
+            self.assertTrue(out_t.get("ok"), f"Cyber tool failed: {tn} -> {out_t}")
+        for tn in sorted(aiml_arsenal_pack.NAMES):
+            out_t = aiml_arsenal_pack.run_structured(tn, {"params_b": 8, "text": "test AI/ML sample text"})
+            self.assertTrue(out_t.get("ok"), f"AI/ML tool failed: {tn} -> {out_t}")
+
+        st_run_c, run_c = self._req("/v1/ops/specialist/run", "POST", {"name": "cors_policy_audit", "args": {"text": "allow_origins = ['*']"}})
+        self.assertEqual(st_run_c, 200)
+        self.assertGreaterEqual(run_c["result"]["findings_count"], 1)
+        st_run_a, run_a = self._req("/v1/ops/specialist/run", "POST", {"name": "kv_cache_memory_calc", "args": {"layers": 32, "context_length": 8192}})
+        self.assertEqual(st_run_a, 200)
+        self.assertGreater(run_a["result"]["total_kv_gb"], 0)
+
+        # Verify every single built-in agent resolves to a real runnable tool
+        for ag in ops_ag["agents"]:
+            if ag["id"] == "custom_agent":
+                continue
+            pick = ops_dev_server.multi_agent._auto_tool_for_agent(ag, "Audit http://127.0.0.1:8000/v1/health for 8B QLoRA safety")
+            self.assertIsNotNone(pick, f"Agent {ag['id']} had no runnable tool")
+
+        st_grp, grps = self._req("/v1/ops/agents/groups")
+        self.assertEqual(st_grp, 200)
+        self.assertGreaterEqual(grps["count"], 10)
+
+        # Launch a grouped run across Cyber & AI/ML with deterministic local tool runner (fast offline test)
+        orig_llm_fn = ops_dev_server.multi_agent._LLM_FN
+        ops_dev_server.multi_agent.set_llm_runner(lambda _s, _u, _m: ("LLM unavailable: test-deterministic", "error", 1))
+        try:
+            st_run, run_out = self._req(
+                "/v1/ops/agents/group-run",
+                "POST",
+                {
+                    "goal": "Audit 8B QLoRA serving architecture and host security posture",
+                    "groups": ["Code, Secrets & Supply Chain", "Inference, MLOps, Eval & Safety"],
+                    "include_synthesis": True,
+                    "run_tools": True,
+                },
+            )
+            self.assertEqual(st_run, 200)
+            mid = run_out["mission"]["id"]
+            self.assertGreaterEqual(len(run_out["task_ids"]), 6)
+
+            for _ in range(60):
+                _, sw = self._req("/v1/ops/agents")
+                if sw["active_count"] == 0:
+                    break
+                time.sleep(0.1)
+
+            st_rep, rep = self._req(f"/v1/ops/agents/report/{mid}")
+            self.assertEqual(st_rep, 200)
+            self.assertTrue(rep["ok"])
+            self.assertGreaterEqual(rep["summary"]["tools_executed"], 6)
+            self.assertGreaterEqual(rep["summary"]["groups_count"], 2)
+            self.assertIn("## Cybersecurity & Ethical Hacking", rep["markdown"])
+            self.assertIn("## AI / ML Engineering & Research", rep["markdown"])
+
+            st_reps, reps = self._req("/v1/ops/agents/reports")
+            self.assertEqual(st_reps, 200)
+            self.assertTrue(any(r["mission_id"] == mid for r in reps["reports"]))
+        finally:
+            ops_dev_server.multi_agent.set_llm_runner(orig_llm_fn)
+
         st, bad_mis = self._req("/v1/pentest/mission", "POST", {"target": "https://evil.invalid"})
         self.assertEqual(st, 403)
         res_guard = ops_dev_server.multi_agent._run_tool_by_name("pii_redact_guard", {"text": "test@startup.ai"})
         self.assertTrue(res_guard["ok"])
         self.assertEqual(res_guard["redactedText"], "[REDACTED_EMAIL]")
+
+    def test_openDhiyami_integration_voices_modes_and_performance(self) -> None:
+        # 1. OpenDhiyami <think> tag stripping & split-chunk stream filter
+        raw = "<think>internal chain of thought\nstep 2</think>\nHey! Ready whenever you are."
+        self.assertEqual(ops_dev_server._thought_out(raw), "Hey! Ready whenever you are.")
+
+        filt = ops_dev_server._ThinkStreamFilter()
+        chunks = ["<thi", "nk>hidden ", "reasoning</th", "ink>Hi ", "friend!"]
+        emitted = "".join(filt.feed(c) for c in chunks) + filt.flush()
+        self.assertEqual(emitted, "Hi friend!")
+
+        # 2. Accessibility / ADHD concise mode endpoint + prompt injection
+        st, acc0 = self._req("/v1/dhiyami/accessibility")
+        self.assertEqual(st, 200)
+        self.assertFalse(acc0["adhd"])
+
+        st, acc1 = self._req("/v1/dhiyami/accessibility", "POST", {"adhd": True})
+        self.assertEqual(st, 200)
+        self.assertTrue(acc1["adhd"])
+        prompt_adhd = ops_dev_server._system_prompt("friend")
+        self.assertIn("ACCESSIBILITY (ADHD CONCISE MODE)", prompt_adhd)
+        self.assertIn("best friend", prompt_adhd.lower())
+        self._req("/v1/dhiyami/accessibility", "POST", {"adhd": False})
+
+        # 3. Companion modes (friend, girlfriend, romantic) & Natural Lady/Girl/Man voices
+        profile_ids = {v["id"] for v in ops_dev_server.VOICE_PROFILES}
+        for v_id in ("dhiyami", "maya", "ana", "aria", "kavya", "clean", "andrew", "arjun", "Urvashi"):
+            self.assertIn(v_id, profile_ids)
+        for vp in ops_dev_server.VOICE_PROFILES:
+            self.assertEqual(vp["fx"], 0.0)
+        mode_ids = {m["id"] for m in ops_dev_server.MODES}
+        for m_id in ("friend", "girlfriend", "romantic"):
+            self.assertIn(m_id, mode_ids)
+            st, m_res = self._req("/v1/ops/mode", "POST", {"mode": m_id, "voice_profile": "aria"})
+            self.assertEqual(st, 200)
+            self.assertEqual(m_res["prefs"]["mode"], m_id)
+            self.assertEqual(m_res["prefs"]["voice_profile"], "aria")
+
+        # 4. Hands-free voice command persona & voice switches
+        reply = ops_dev_server._try_execute_os_command("switch to girlfriend mode")
+        self.assertIsNotNone(reply)
+        self.assertIn("girlfriend", reply.lower())
+        for phrase, expected in (
+            ("switch to kavya voice", "kavya"),
+            ("switch to girl voice", "maya"),
+            ("switch to man voice", "andrew"),
+            ("switch to lady voice", "aria"),
+        ):
+            rv = ops_dev_server._try_execute_os_command(phrase)
+            self.assertIsNotNone(rv)
+            self.assertIn(expected, rv.lower())
+
+        # 4b. Automatic multilingual persona detection + hidden [[SET_MODE:...]] tag stripping
+        m1, ch1 = ops_dev_server._detect_and_apply_behavior_request("aaj se meri girlfriend ki tarah pyaar se baat karo")
+        self.assertTrue(ch1)
+        self.assertEqual(m1, "girlfriend")
+        m2, ch2 = ops_dev_server._detect_and_apply_behavior_request("behave like a strict startup investor")
+        self.assertTrue(ch2)
+        self.assertEqual(m2, "default")
+        self.assertIn("startup investor", ops_dev_server._load_prefs().get("custom_persona", ""))
+        self.assertIn("startup investor", ops_dev_server._system_prompt("default"))
+        cleaned_tag = ops_dev_server._apply_persona_tags("[[SET_MODE:friend]]Sure buddy, I got your back!")
+        self.assertEqual(cleaned_tag, "Sure buddy, I got your back!")
+        self.assertEqual(ops_dev_server._load_prefs().get("mode"), "friend")
+        m3, ch3 = ops_dev_server._detect_and_apply_behavior_request("normal assistant ban jao")
+        self.assertTrue(ch3)
+        self.assertEqual(m3, "default")
+
+        # 5. Keys cache invalidation on _save_env_keys()
+        ops_dev_server._save_env_keys({"CUSTOM_TEST_KEY": "alpha"})
+        loaded_1 = ops_dev_server._load_keys()
+        self.assertEqual(loaded_1.get("CUSTOM_TEST_KEY"), "alpha")
+        ops_dev_server._save_env_keys({"CUSTOM_TEST_KEY": "beta"})
+        loaded_2 = ops_dev_server._load_keys()
+        self.assertEqual(loaded_2.get("CUSTOM_TEST_KEY"), "beta")
+
+        # 6. Cross-platform OCR word locator & Neural Human TTS + offline fallback cache
+        from dhiyami.server import screen_text
+        coords = screen_text.find_text_target(
+            [{"text": "Submit", "x": 100, "y": 200, "w": 60, "h": 24, "conf": 95}],
+            "the Submit button",
+        )
+        self.assertEqual(coords, (130, 212))
+        with mock.patch.object(ops_dev_server, "_find_edge_python", return_value="/tmp/edge-tts"), mock.patch.object(
+            ops_dev_server, "_synthesize_edge_neural_mp3", return_value=b"ID3neural"
+        ) as m_edge:
+            ops_dev_server._SYNTH_CACHE.clear()
+            s1 = ops_dev_server._synthesize_speech_audio("Hello human", "aria")
+            s2 = ops_dev_server._synthesize_speech_audio("Hello human", "aria")
+            self.assertEqual(s1, (b"ID3neural", "audio/mpeg"))
+            self.assertEqual(s2, (b"ID3neural", "audio/mpeg"))
+            self.assertEqual(m_edge.call_count, 1)
+        with mock.patch.object(ops_dev_server, "_find_edge_python", return_value=None), mock.patch(
+            "shutil.which", return_value="/usr/bin/espeak-ng"
+        ), mock.patch("subprocess.check_output", return_value=b"RIFFdemo") as m_tts:
+            ops_dev_server._SYNTH_CACHE.clear()
+            w1 = ops_dev_server._synthesize_speech_audio("Hello friend", "aria")
+            w2 = ops_dev_server._synthesize_speech_audio("Hello friend", "aria")
+            self.assertEqual(w1, (b"RIFFdemo", "audio/wav"))
+            self.assertEqual(w2, (b"RIFFdemo", "audio/wav"))
+            self.assertEqual(m_tts.call_count, 1)
+
+        # 7. Internet Voice ID catalog/activation & User Voice Demo Cloning
+        vc = ops_dev_server.voice_clone_helper
+        self.assertEqual(vc.infer_provider("en-US-EmmaMultilingualNeural"), "edge")
+        self.assertEqual(vc.infer_provider("nova"), "openai")
+        self.assertEqual(vc.infer_provider("21m00Tcm4TlvDq8ikWAM"), "elevenlabs")
+
+        with mock.patch.object(vc, "fetch_edge_internet_voices", return_value=[]):
+            st, cat = self._req("/v1/dhiyami/voices/catalog?gender=Female")
+            self.assertEqual(st, 200)
+            vids = {v["voiceId"] for v in cat["voices"]}
+            self.assertIn("en-US-EmmaMultilingualNeural", vids)
+
+        with mock.patch.object(vc, "synthesize_with_provider", return_value=(b"ID3emma", "audio/mpeg")):
+            st, used = self._req(
+                "/v1/dhiyami/voices/use-id",
+                "POST",
+                {"voiceId": "en-US-EmmaMultilingualNeural", "provider": "edge", "label": "Emma HD"},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(used["prefs"]["voice_profile"], "custom")
+            self.assertEqual(used["prefs"]["custom_voice_id"], "en-US-EmmaMultilingualNeural")
+
+        # Synthesize a real 210 Hz female sine-wave mono PCM WAV demo -> clone it!
+        import io, math, struct, wave
+        wav_buf = io.BytesIO()
+        sr = 16000
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            pcm_frames = b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 210.0 * i / sr))) for i in range(sr))
+            wf.writeframes(pcm_frames)
+        demo_wav = wav_buf.getvalue()
+
+        boundary = "----dhiyamiVoiceCloneTest"
+        mp_body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="name"\r\n\r\nPartner Sample\r\n'
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="audio"; filename="demo.wav"\r\n'
+            f"Content-Type: audio/wav\r\n\r\n"
+        ).encode("utf-8") + demo_wav + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        req_clone = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/v1/dhiyami/voices/clone",
+            data=mp_body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_clone, timeout=10) as resp:
+            clone_res = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(resp.status, 201)
+            rec = clone_res["clone"]
+            self.assertEqual(rec["name"], "Partner Sample")
+            self.assertEqual(rec["gender"], "Female")
+            self.assertAlmostEqual(rec["f0Hz"], 210.0, delta=15.0)
+            cid = rec["id"]
+
+        st, clones_list = self._req("/v1/dhiyami/voices/clones")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(clones_list["clones"]), 1)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/v1/dhiyami/voices/clones/{cid}/demo", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(resp.read().startswith(b"RIFF"))
+
+        with mock.patch.object(vc, "_synthesize_edge_id", return_value=b"ID3twin"), mock.patch.object(
+            vc, "_pitch_shift_mp3_clean", side_effect=lambda b, _r: b
+        ):
+            st_sp, sp_body = (
+                lambda: (
+                    lambda r: (r.status, r.read())
+                )(
+                    urllib.request.urlopen(
+                        urllib.request.Request(
+                            f"http://127.0.0.1:{self.port}/v1/dhiyami/speak",
+                            data=json.dumps({"text": "Testing cloned voice", "profile": f"clone:{cid}"}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        ),
+                        timeout=5,
+                    )
+                )
+            )()
+            self.assertEqual(st_sp, 200)
+            self.assertEqual(sp_body, b"ID3twin")
+
+        st_del, _ = self._req(f"/v1/dhiyami/voices/clones/{cid}", "DELETE")
+        self.assertEqual(st_del, 200)
+        st, clones_after = self._req("/v1/dhiyami/voices/clones")
+        self.assertEqual(len(clones_after["clones"]), 0)
+
+    def test_production_readiness_integration_suite(self) -> None:
+        from dhiyami.server import prod_runtime
+        import gzip as _gzip
+
+        # 1. Health & readiness probes
+        st_live, live = self._req("/v1/health/live")
+        st_rdy, rdy = self._req("/v1/health/ready")
+        self.assertEqual(st_live, 200)
+        self.assertEqual(st_rdy, 200)
+        self.assertEqual(rdy["status"], "ready")
+        self.assertTrue(rdy["db_pool"]["wal_enabled"])
+
+        # 2. Pagination + Redis/LRU Cache + Gzip Compression + W3C traceparent
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/v1/ops/tools?limit=15&offset=5",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+            self.assertTrue((resp.headers.get("traceparent") or "").startswith("00-"))
+            paged = json.loads(_gzip.decompress(resp.read()).decode("utf-8"))
+            self.assertEqual(paged["count"], 15)
+            self.assertGreaterEqual(paged["total"], 180)
+            self.assertEqual(paged["pagination"]["offset"], 5)
+            self.assertTrue(paged["pagination"]["has_more"])
+
+        # 3. Password Hashing (Argon2id/scrypt) + Secure Cookies
+        st_h, hashed = self._req("/v1/auth/password/hash", "POST", {"password": "Str0ng!DhiyamiPassword"})
+        self.assertEqual(st_h, 200)
+        self.assertIn("$", hashed["hash"])
+        req_v = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/v1/auth/password/verify",
+            data=json.dumps({"password": "Str0ng!DhiyamiPassword", "hash": hashed["hash"]}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_v, timeout=5) as rv:
+            vj = json.loads(rv.read().decode("utf-8"))
+            self.assertTrue(vj["verified"])
+            sc = rv.headers.get("Set-Cookie") or ""
+            self.assertIn("HttpOnly", sc)
+            self.assertIn("SameSite=Strict", sc)
+            self.assertIn("Secure", sc)
+
+        # 4. Two-Factor TOTP setup + verification (RFC 6238)
+        st_2fa, twofa = self._req("/v1/auth/2fa/setup", "POST", {"account": "founder@dhiyami.ai"})
+        self.assertEqual(st_2fa, 200)
+        self.assertIn("otpauth://totp/", twofa["otpauth_uri"])
+        valid_code = prod_runtime._totp_at(twofa["secret"], int(time.time() // 30))
+        st_v2, v2 = self._req("/v1/auth/2fa/verify", "POST", {"secret": twofa["secret"], "code": valid_code})
+        self.assertEqual(st_v2, 200)
+        self.assertTrue(v2["verified"])
+        _, v2_bad = self._req("/v1/auth/2fa/verify", "POST", {"secret": twofa["secret"], "code": "000000"})
+        self.assertFalse(v2_bad["verified"])
+
+        # 5. Webhook HMAC-SHA256 verification
+        raw_ev = '{"event":"invoice.paid","amount":4900}'
+        sig = prod_runtime.sign_webhook_payload(raw_ev, "whsec_test_123")
+        st_wh, wh = self._req("/v1/webhooks/verify-signature", "POST", {"rawPayload": raw_ev, "signature": sig, "secret": "whsec_test_123"})
+        self.assertEqual(st_wh, 200)
+        self.assertTrue(wh["valid"])
+        _, wh_bad = self._req("/v1/webhooks/verify-signature", "POST", {"rawPayload": raw_ev, "signature": "t=1,v1=deadbeef", "secret": "whsec_test_123"})
+        self.assertFalse(wh_bad["valid"])
+
+        # 6. RBAC enforcement + Feature Flags + Backup + Job Queue
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/v1/ops/feature-flags", body='{"flag":"canary","enabled":true}', headers={"Content-Type": "application/json", "X-Dhiyami-Role": "viewer"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+
+        st_ff, ff = self._req("/v1/ops/feature-flags", "POST", {"flag": "optimistic_ui_undo", "enabled": True})
+        self.assertEqual(st_ff, 200)
+        self.assertTrue(ff["flags"]["optimistic_ui_undo"])
+
+        st_bk, bk = self._req("/v1/ops/backups/create", "POST", {})
+        self.assertEqual(st_bk, 200)
+        self.assertTrue(Path(bk["path"]).is_file())
+        self.assertEqual(len(bk["sha256"]), 64)
+
+        st_jq, jq = self._req("/v1/ops/jobs/enqueue", "POST", {"kind": "echo_test", "payload": {"n": 42}})
+        self.assertEqual(st_jq, 200)
+        time.sleep(0.15)
+        st_jl, jl = self._req("/v1/ops/jobs")
+        self.assertEqual(st_jl, 200)
+        self.assertTrue(any(j["id"] == jq["job"]["id"] and j["status"] == "completed" for j in jl["jobs"]))
+
+        # 7. Row-Level Security (RLS) isolation across users
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/v1/ops/rls/items", body='{"title":"Alice Private Key"}', headers={"Content-Type": "application/json", "X-Dhiyami-User": "alice"})
+        self.assertEqual(conn.getresponse().status, 200)
+        conn.request("GET", "/v1/ops/rls/items", headers={"X-Dhiyami-User": "bob", "X-Dhiyami-Role": "viewer"})
+        bob_data = json.loads(conn.getresponse().read().decode("utf-8"))
+        self.assertFalse(any(i["owner_id"] == "alice" for i in bob_data["items"]))
+        conn.close()
+
+        # 8. Idempotency-Key deduplication & Rate Limiter 429 & Circuit Breaker
+        idemp_hdr = {"Content-Type": "application/json", "Idempotency-Key": f"key-{int(time.time()*1000)}"}
+        c_id = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c_id.request("POST", "/v1/ops/memory", body='{"fact":"idempotent check"}', headers=idemp_hdr)
+        r1 = c_id.getresponse(); r1.read()
+        self.assertIsNone(r1.getheader("X-Idempotent-Replay"))
+        c_id.request("POST", "/v1/ops/memory", body='{"fact":"idempotent check"}', headers=idemp_hdr)
+        r2 = c_id.getresponse(); r2.read()
+        self.assertEqual(r2.getheader("X-Idempotent-Replay"), "true")
+        c_id.close()
+
+        rl = prod_runtime.RateLimiter(default_limit=2, window_s=60.0)
+        self.assertTrue(rl.allow("ip1")[0])
+        self.assertTrue(rl.allow("ip1")[0])
+        self.assertFalse(rl.allow("ip1")[0])
+
+        cb = prod_runtime.CircuitBreakerRegistry(failure_threshold=2, recovery_s=0.1)
+        cb.record_failure("provA", "502")
+        cb.record_failure("provA", "502")
+        self.assertFalse(cb.allow("provA"))
+        time.sleep(0.12)
+        self.assertTrue(cb.allow("provA"))
+
+        # 9. P95 Latency & SRE Telemetry endpoint
+        st_tel, tel = self._req("/v1/ops/telemetry")
+        self.assertEqual(st_tel, 200)
+        self.assertIn("global_p95_ms", tel["latency"])
+        self.assertGreater(tel["db_pool"]["total_checkouts"], 0)
 
 
 if __name__ == "__main__":
