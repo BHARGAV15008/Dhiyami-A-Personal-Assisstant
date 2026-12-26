@@ -697,20 +697,26 @@ export function DhiyamiPage() {
 
   // dhiyami's look (orb or humanoid) is saved on the server, so a voice command, this panel and the
   // Settings page agree. It is kept apart from the orb settings: switching must not restart the mic loop.
-  const [look, setLookState] = useState<Look>('orb');
-  const lookRef = useRef<Look>('orb');
+  const [look, setLookState] = useState<Look>(() => {
+    try {
+      return localStorage.getItem('dhiyami.look') === 'humanoid' ? 'humanoid' : 'orb';
+    } catch {
+      return 'orb';
+    }
+  });
+  const lookRef = useRef<Look>(look);
   lookRef.current = look;
   const setLook = (v: Look) => {
     setLookState(v);
+    try { localStorage.setItem('dhiyami.look', v); } catch { /* ignore storage errors */ }
     fetch(`${hub()}/v1/dhiyami/sentinel?on=${v === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
   };
 
   // The humanoid follows this window's voice, or the desktop app's wake-word voice when this window is idle.
-  // It runs from the other local host name, so the browser gives it its own process: its heavy start-up
-  // and rendering never stall this window.
+  // Served same-origin inside sandbox="allow-scripts" (opaque origin) so privacy shields / single-stack
+  // servers never block the iframe while keeping it isolated from dhiyami's API.
   const humanoidRef = useRef<HTMLIFrameElement>(null);
-  // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
-  const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  const humanoidOrigin = '';
   useEffect(() => {
     if (look !== 'humanoid') return;
     const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
@@ -1428,7 +1434,10 @@ export function DhiyamiPage() {
       fetch(`${hub()}/v1/dhiyami/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
+          if (d?.look === 'humanoid' || d?.look === 'orb') {
+            setLookState(d.look);
+            try { localStorage.setItem('dhiyami.look', d.look); } catch { /* ignore */ }
+          }
           setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
           // "learn my voice" said to the desktop app: open the voice setup here
           const at = d?.voice_setup_at ?? 0;
@@ -1672,15 +1681,21 @@ export function DhiyamiPage() {
   useEffect(() => {
     const canvas = canvasRef.current!;
     // The v3 neural orb needs WebGL2; without it (or if chosen in Settings) the classic web is drawn.
-    let orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas) : null;
-    let g = orb ? null : canvas.getContext('2d');
+    // Skip creating the hidden WebGL2 orb while Humanoid/Sentinel mode is active so both scenes
+    // never compete for WebGL contexts in the same tab (which causes context loss in Firefox/FireDragon).
+    const wantNeural = settingsRef.current.orb === 'neural';
+    let orb = wantNeural && lookRef.current !== 'humanoid' ? NeuralOrb.create(canvas) : null;
+    let orbLost = false;
+    let g = orb || (wantNeural && lookRef.current === 'humanoid') ? null : canvas.getContext('2d');
     const onContextLost = (e: Event) => {
       e.preventDefault();
       orb?.dispose();
       orb = null;
+      orbLost = true;
     };
     const onContextRestored = () => {
-      if (settingsRef.current.orb === 'neural') {
+      orbLost = false;
+      if (settingsRef.current.orb === 'neural' && lookRef.current !== 'humanoid' && canvas.clientWidth > 0) {
         orb = NeuralOrb.create(canvas);
         if (orb) g = null;
       }
@@ -1688,7 +1703,7 @@ export function DhiyamiPage() {
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
     const buf = new Float32Array(1024);
-    const mesh = orb ? null : makeMesh();
+    let mesh = orb ? null : makeMesh();
     const orbParams = new OrbParams();
     const orbDemo = new URLSearchParams(window.location.search).has('orbdemo'); // tour of every state
     let orbState: OrbState = 'idle';
@@ -1741,13 +1756,30 @@ export function DhiyamiPage() {
       levelRef.current += (Math.min(target, 1) - levelRef.current) * 0.25;
       const lvl = levelRef.current;
 
+      if (lookRef.current === 'humanoid') {
+        // Release the hidden orb's WebGL2 context so Sentinel gets full GPU headroom.
+        if (orb) {
+          orb.dispose();
+          orb = null;
+        }
+        return;
+      }
+      if (!orb && wantNeural && !orbLost && canvas.clientWidth > 0) {
+        orb = NeuralOrb.create(canvas);
+        if (!orb) {
+          orbLost = true;
+          g = canvas.getContext('2d');
+          if (g && !mesh) mesh = makeMesh();
+        }
+      }
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
         canvas.width = canvas.height = Math.round(size * dpr);
       }
 
-      if (orb && !orb.contextLost && lookRef.current !== 'humanoid') {
+      if (orb && !orb.contextLost) {
         const o = orbRef.current;
         const tour = orbDemo ? demoFrame(t / 1000) : null;
         const state = tour?.state ?? resolveOrbState({ phase: p, effort: o.effort, tools: o.tools, wakeAt: o.wakeAt, doneAt: o.doneAt, errorAt: o.errorAt, now: t });
@@ -2891,6 +2923,7 @@ const CSS = `
 .jv-humanoid iframe{width:100%;height:100%;border:0;display:block}
 .jv-look-humanoid .jv-grid{display:none}
 .jv-look-humanoid .jv-core{display:none}
+.jv-look-humanoid .jv-orb-stage{display:none}
 
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
 
