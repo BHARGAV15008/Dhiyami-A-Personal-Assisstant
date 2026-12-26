@@ -341,9 +341,12 @@ def http_header_audit(url: str, allow_local: bool = False) -> dict[str, Any]:
             hdrs = {k.lower(): v for k, v in resp.headers.items()}
             set_cookies = resp.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as exc:
-        status = exc.code
-        hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
-        set_cookies = exc.headers.get_all("Set-Cookie") if exc.headers else []
+        try:
+            status = exc.code
+            hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
+            set_cookies = exc.headers.get_all("Set-Cookie") if exc.headers else []
+        finally:
+            exc.close()
     except Exception as exc:
         return {"ok": False, "error": f"Request failed: {exc}"}
 

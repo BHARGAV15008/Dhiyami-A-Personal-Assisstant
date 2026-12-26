@@ -62,7 +62,9 @@ def http(
         with urllib.request.urlopen(req, timeout=90) as r:
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return e.code, ""
+        code = e.code
+        e.close()
+        return code, ""
     except OSError as e:
         return 0, str(e)
 

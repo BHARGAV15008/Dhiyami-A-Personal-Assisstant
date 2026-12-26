@@ -780,6 +780,8 @@ def resolve_app_icon(name: str) -> tuple[bytes, str, str]:
                     colored = svg_bytes.replace(b"<svg ", b'<svg fill="#38bdf8" ', 1) if b"fill=" not in svg_bytes else svg_bytes
                     cached_svg.write_bytes(colored)
                     return colored, "image/svg+xml", "simpleicons-downloaded"
+    except urllib.error.HTTPError as exc:
+        exc.close()
     except Exception:
         pass
 
@@ -815,6 +817,8 @@ def lookup_software_profile(
             data = json.loads(resp.read().decode("utf-8"))
             if data.get("extract"):
                 wiki_desc = str(data["extract"])[:360]
+    except urllib.error.HTTPError as exc:
+        exc.close()
     except Exception:
         pass
 

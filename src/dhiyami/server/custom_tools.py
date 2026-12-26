@@ -500,8 +500,11 @@ def _run_http(defn: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
             raw = resp.read(_MAX_RESPONSE_CHARS * 2).decode("utf-8", errors="replace")
             status = resp.status
     except urllib.error.HTTPError as exc:
-        body = exc.read(_MAX_RESPONSE_CHARS).decode("utf-8", errors="replace") if exc.fp else ""
-        return {"ok": False, "status": exc.code, "error": str(exc.reason), "body": body[:_MAX_RESPONSE_CHARS]}
+        try:
+            body = exc.read(_MAX_RESPONSE_CHARS).decode("utf-8", errors="replace") if exc.fp else ""
+            return {"ok": False, "status": exc.code, "error": str(exc.reason), "body": body[:_MAX_RESPONSE_CHARS]}
+        finally:
+            exc.close()
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 

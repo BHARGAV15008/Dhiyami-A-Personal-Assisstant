@@ -13,6 +13,7 @@ Provides cohesive, zero-external-dependency (with seamless optional upgrades for
 
 from __future__ import annotations
 
+import atexit
 import base64
 import gzip
 import hashlib
@@ -262,6 +263,17 @@ class SQLitePool:
             "total_checkouts": self._total_checkouts,
             "wal_enabled": True,
         }
+
+    def close_all(self) -> None:
+        while True:
+            try:
+                con = self._pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                con.close()
+            except Exception:
+                pass
 
     # Row-Level Security (RLS) scoped helpers & batch queries (no N+1)
     def rls_insert(self, item_id: str, owner_id: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -824,3 +836,4 @@ FLAGS = FeatureFlagStore()
 
 # Register default verified backup background job handler
 JOBS.register("backup", lambda _p: create_verified_backup(DB_POOL))
+atexit.register(DB_POOL.close_all)

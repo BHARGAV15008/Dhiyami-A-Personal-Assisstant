@@ -139,20 +139,29 @@ def log_action(channel: str, tool: str, args: Any, result: str) -> None:
         redact(json.dumps(args, ensure_ascii=False))[:500],
         redact(str(result))[:500],
     )
-    with _lock, db() as con:
-        con.execute("INSERT INTO actions VALUES (?,?,?,?,?)", row)
-        # ponytail: keep the last 5000 rows; older ones are dropped.
-        con.execute(
-            "DELETE FROM actions WHERE rowid <= (SELECT MAX(rowid) - 5000 FROM actions)"
-        )
+    with _lock:
+        con = db()
+        try:
+            with con:
+                con.execute("INSERT INTO actions VALUES (?,?,?,?,?)", row)
+                # ponytail: keep the last 5000 rows; older ones are dropped.
+                con.execute(
+                    "DELETE FROM actions WHERE rowid <= (SELECT MAX(rowid) - 5000 FROM actions)"
+                )
+        finally:
+            con.close()
 
 
 def recent_actions(limit: int = 100) -> list[dict[str, Any]]:
-    with _lock, db() as con:
-        rows = con.execute(
-            "SELECT ts, channel, tool, args, result FROM actions ORDER BY rowid DESC LIMIT ?",
-            (max(1, min(limit, 500)),),
-        ).fetchall()
+    with _lock:
+        con = db()
+        try:
+            rows = con.execute(
+                "SELECT ts, channel, tool, args, result FROM actions ORDER BY rowid DESC LIMIT ?",
+                (max(1, min(limit, 500)),),
+            ).fetchall()
+        finally:
+            con.close()
     return [dict(zip(("ts", "channel", "tool", "args", "result"), r)) for r in rows]
 
 
