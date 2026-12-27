@@ -1,0 +1,235 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark html,
+  html.dark,
+  html.dark body {
+    background-color: #0b0f14;
+    color: #f1f5f9;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code,
+  pre,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes dhiyami-scan-sweep {
+  0% {
+    top: -6%;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    top: 102%;
+    opacity: 0;
+  }
+}
+
+@keyframes dhiyami-scan-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-scan-sweep {
+  animation: dhiyami-scan-sweep 2.6s ease-in-out infinite;
+}
+
+.animate-scan-sweep-fast {
+  animation: dhiyami-scan-sweep 1.25s linear infinite;
+}
+
+.animate-scan-pulse {
+  animation: dhiyami-scan-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes dhiyami-gesture-float {
+  0%, 100% { transform: translate(0px, 0px); }
+  50% { transform: translate(0px, -6px); }
+}
+
+@keyframes dhiyami-gesture-move-cursor {
+  0% { transform: translate(-14px, 6px); }
+  35% { transform: translate(12px, -8px); }
+  65% { transform: translate(16px, 8px); }
+  100% { transform: translate(-14px, 6px); }
+}
+
+@keyframes dhiyami-gesture-tap {
+  0%, 100% { transform: scale(1) translateY(0px); }
+  45% { transform: scale(0.92) translateY(3px); }
+  55% { transform: scale(0.92) translateY(3px); }
+}
+
+@keyframes dhiyami-gesture-drag {
+  0%, 15% { transform: translate(-14px, 0px); }
+  65%, 85% { transform: translate(16px, 0px); }
+  100% { transform: translate(-14px, 0px); }
+}
+
+@keyframes dhiyami-gesture-swipe-left {
+  0%, 100% { transform: translateX(12px); opacity: 0.7; }
+  45% { transform: translateX(-14px); opacity: 1; }
+  75% { transform: translateX(-14px); opacity: 0.4; }
+}
+
+@keyframes dhiyami-gesture-swipe-right {
+  0%, 100% { transform: translateX(-12px); opacity: 0.7; }
+  45% { transform: translateX(14px); opacity: 1; }
+  75% { transform: translateX(14px); opacity: 0.4; }
+}
+
+@keyframes dhiyami-gesture-zoom-in {
+  0%, 100% { transform: scale(0.84); opacity: 0.85; }
+  55% { transform: scale(1.16); opacity: 1; }
+}
+
+@keyframes dhiyami-gesture-zoom-out {
+  0%, 100% { transform: scale(1.16); opacity: 1; }
+  55% { transform: scale(0.82); opacity: 0.85; }
+}
+
+@keyframes dhiyami-gesture-tilt {
+  0%, 100% { transform: rotate(-14deg); }
+  50% { transform: rotate(14deg); }
+}
+
+@keyframes dhiyami-gesture-ripple {
+  0% { transform: scale(0.4); opacity: 0.9; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
+
+@keyframes dhiyami-gesture-scroll-up {
+  0% { transform: translateY(12px); opacity: 0; }
+  25% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { transform: translateY(-12px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-gesture-float { animation: dhiyami-gesture-float 2.2s ease-in-out infinite; }
+  .animate-gesture-move { animation: dhiyami-gesture-move-cursor 2.8s ease-in-out infinite; }
+  .animate-gesture-tap { animation: dhiyami-gesture-tap 1.5s ease-in-out infinite; }
+  .animate-gesture-drag { animation: dhiyami-gesture-drag 2.6s ease-in-out infinite; }
+  .animate-gesture-swipe-left { animation: dhiyami-gesture-swipe-left 1.7s ease-in-out infinite; }
+  .animate-gesture-swipe-right { animation: dhiyami-gesture-swipe-right 1.7s ease-in-out infinite; }
+  .animate-gesture-zoom-in { animation: dhiyami-gesture-zoom-in 2s ease-in-out infinite; }
+  .animate-gesture-zoom-out { animation: dhiyami-gesture-zoom-out 2s ease-in-out infinite; }
+  .animate-gesture-tilt { animation: dhiyami-gesture-tilt 2.2s ease-in-out infinite; }
+  .animate-gesture-ripple { animation: dhiyami-gesture-ripple 1.5s ease-out infinite; }
+  .animate-gesture-scroll-up { animation: dhiyami-gesture-scroll-up 1.8s ease-in-out infinite; }
+}
+
+@keyframes dhy-wake-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes dhy-wake-orbit-reverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes dhy-wake-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes dhy-wake-ripple {
+  0% { transform: scale(0.76); opacity: 0.55; }
+  100% { transform: scale(1.48); opacity: 0; }
+}
+
+@keyframes dhy-wake-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dhy-wake-backdrop {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dhy-aurora-drift {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(18px, -14px) scale(1.06); }
+}
+
+.dhy-wake-backdrop {
+  animation: dhy-wake-backdrop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dhy-wake-rise {
+  animation: dhy-wake-rise 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dhy-wake-orbit { animation: dhy-wake-orbit 28s linear infinite; }
+  .dhy-wake-orbit-reverse { animation: dhy-wake-orbit-reverse 22s linear infinite; }
+  .dhy-wake-halo { animation: dhy-wake-breathe 3.6s ease-in-out infinite; transform-origin: center; }
+  .dhy-wake-star { animation: dhy-wake-breathe 2.6s ease-in-out infinite; }
+  .dhy-wake-ripple-1 { animation: dhy-wake-ripple 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+  .dhy-wake-ripple-2 { animation: dhy-wake-ripple 3.2s cubic-bezier(0.16, 1, 0.3, 1) 1.05s infinite; }
+  .dhy-wake-ripple-3 { animation: dhy-wake-ripple 3.2s cubic-bezier(0.16, 1, 0.3, 1) 2.1s infinite; }
+  .dhy-aurora-drift { animation: dhy-aurora-drift 12s ease-in-out infinite; }
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+}
