@@ -1,0 +1,6 @@
+{
+  "name": "Dhiyami",
+  "description": "Dhiyami — unified AI & system intelligence assistant",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
