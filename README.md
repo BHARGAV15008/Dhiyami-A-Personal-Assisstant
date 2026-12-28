@@ -143,13 +143,32 @@ It runs on your hardware by default. Cloud providers, connectors, analytics, and
 
 ### Multiple Looks, One Brain
 
-Pick a HUD style that fits your setup — from the classic filament web to the Live2D-style orb and custom themes. Switch any time from **Settings → Core**.
+Pick a HUD style that fits your setup — from the classic filament web and WebGL2 neural orb to **Sentinel Mode** (full-screen crimson 3D particle humanoid with ridged mountains, branching amber lightning rivers, and a standalone animated Canvas 2D hologram fallback when WebGL or CDN modules are unavailable). Switch any time from **Settings → Core**.
 
 <div align="center">
 
 <img src="assets/dhiyami-looks.png" alt="Dhiyami HUD looks and themes" width="100%" />
 
 </div>
+
+### Android Companion & Mobile Pilot
+
+Run Dhiyami on Android — standalone with free cloud keys or offline Gemma, or paired with your PC over QR code / Tailscale. Includes orb & humanoid looks, camera vision mode, routines, Teach-a-Task, and Accessibility Pilot. See the **[Android Setup Guide](docs/getting-started/android.md)**.
+
+<table>
+  <tr>
+    <td width="55%" align="center">
+      <img src="assets/android-screens.webp" alt="Dhiyami Android app screens: humanoid, camera vision, neural orb, AI keys, and PC pairing" width="100%" />
+      <br />
+      <b>Android HUD &amp; Setup</b> — Humanoid, camera vision, neural orb, AI keys &amp; PC QR pairing
+    </td>
+    <td width="45%" align="center">
+      <img src="assets/android-pilot.webp" alt="Dhiyami Android Pilot automating phone apps" width="100%" />
+      <br />
+      <b>Android Pilot</b> — Hands-free app navigation, routines &amp; Teach-a-Task automation
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -183,6 +202,7 @@ Read the full model in [docs/architecture/overview.md](docs/architecture/overvie
 ### Voice HUD, Desktop & Mobile Automation
 - **Dhiyami Voice HUD & Hands-Free Control:** Wake word, `/dhiyami?handsfree=1` auto-mic launch, token-streamed LLM replies, ADHD/Focus concise toggle, **Vision mode** (webcam frame Q&A), WebGL2 **neural orb**, and **automatic any-language behavior adaptation** (seamlessly adopts requested roles in English, Hindi, Hinglish, Marathi, Gujarati, Spanish, etc.).
 - **Natural Human Neural Voices & Voice Cloning:** Parallel 3-worker warm IPv4 neural TTS pool with **Lady**, **Girl**, and **Man** voices (`AvaMultilingualNeural`, `EmmaMultilingualNeural`, `NeerjaExpressiveNeural`, `AndrewMultilingualNeural`, Hindi `Swara`/`Madhur`), live **Internet Voice ID** browser/activator (Edge, ElevenLabs, Cartesia, OpenAI TTS HD), and **Voice Demo Copying / Cloning** from mic recordings or uploaded audio files (`F0`/timbre acoustic twin or cloud clone).
+- **Female Companion Personas & Hands-Free Mode Switching:** Built-in **Best Friend**, **Girlfriend**, and **Romantic Partner** modes with warm female voices (**Aria** default, **Maya** for Best Friend, plus **Kavya**, **Ana**, and **Dhiyami** profiles). Switch by voice or UI ("switch to girlfriend mode", "be my best friend", "speak like an Indian lady") without losing a custom/cloned voice, and override the startup default with `DHIYAMI_DEFAULT_VOICE_PROFILE`.
 - **Cross-Platform Support (Desktop + Mobile):** Tauri 2 desktop app with tray, global shortcuts & OS bridges (`frontend/src-tauri/`), plus Android mobile build scaffolding (`android/`) with Tailscale PC-sync & standalone cloud/Gemma fallback.
 - **Dark Mode & Responsive Studio:** Default high-contrast Dark Mode theme (`light`/`dark`/`system` toggle), lazy-loaded routes (`React.lazy`), and response caching.
 - **Hand gesture control:** 36 MediaPipe single-hand & both-hand gestures (pinch zoom targeting inner canvases, fist grab-and-drop, Air Mouse cursor, tab/window/workspace cycling).
@@ -442,7 +462,7 @@ See [docs/getting-started/configuration.md](docs/getting-started/configuration.m
 - **Opt-in biometrics:** Voice/face gating is available but defaults to `authMode = "off"` until explicitly enabled.
 - **Opt-in cloud and analytics:** Analytics is disabled/opt-in; cloud providers and connectors require explicit configuration.
 
-Read [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md) for the current assessment, residual risks and key-rotation checklist.
+Read [SECURITY.md](SECURITY.md) for responsible disclosure and [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md) for the current assessment, residual risks and key-rotation checklist.
 
 > **Never commit** provider keys, `cloud-keys.env`, `.env.local`, local `.claude` settings or biometric profiles. Rotate any credential that has ever been stored in repository-adjacent local files.
 
@@ -481,10 +501,10 @@ Fast checks that work without optional cloud/live dependencies:
 ```bash
 # Python syntax + targeted tests
 python3 -m compileall -q src tests scripts examples
-python3 -m unittest tests.test_Urvashi_ops
+python3 -m unittest tests.test_jarvis_ops
 python3 -W default scripts/test_dhiyami_backend.py -v   # 20 integration tests (OS operator, 161 tools, 50 agents, prod SRE suite)
 
-# Typecheck + Frontend Vitest + Production build (35 files / 168 tests)
+# Typecheck + Frontend Vitest + Production build (59 test files)
 cd frontend
 npx tsc --noEmit
 npm test -- --run
@@ -505,7 +525,7 @@ make test
 make lint
 ```
 
-The full Python suite contains 693 test files and includes optional live/cloud/GPU-marked tests. See [docs/development/contributing.md](docs/development/contributing.md) for contributor setup and marker conventions.
+The full Python suite contains 730 test files and includes optional live/cloud/GPU-marked tests. See [docs/development/contributing.md](docs/development/contributing.md) for contributor setup and marker conventions.
 
 ---
 
@@ -518,6 +538,9 @@ The full Python suite contains 693 test files and includes optional live/cloud/G
 | Quick start | [docs/getting-started/quickstart.md](docs/getting-started/quickstart.md) |
 | Configuration | [docs/getting-started/configuration.md](docs/getting-started/configuration.md) |
 | PC Voice Assistant & HUD setup | [docs/getting-started/voice-assistant.md](docs/getting-started/voice-assistant.md) |
+| Android setup guide | [docs/getting-started/android.md](docs/getting-started/android.md) |
+| Troubleshooting | [docs/user-guide/troubleshooting.md](docs/user-guide/troubleshooting.md) |
+| Security policy | [SECURITY.md](SECURITY.md) |
 | Architecture overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
 | CLI reference | [docs/user-guide/cli.md](docs/user-guide/cli.md) |
 | Python SDK | [docs/user-guide/python-sdk.md](docs/user-guide/python-sdk.md) |

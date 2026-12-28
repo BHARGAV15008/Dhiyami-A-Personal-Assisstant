@@ -16,13 +16,16 @@ For the high-level product overview, see [README.md](README.md). For the five-pr
 | API server | FastAPI, Uvicorn, Pydantic | Optional `server` / `desktop` extras | OpenAI-compatible HTTP/SSE/WebSocket API |
 | Native acceleration | Rust 1.89, PyO3, Maturin | `rust/rust-toolchain.toml` | 17-crate workspace and `dhiyami_rust` Python extension |
 | Frontend | React 19, TypeScript, Vite 8 | `frontend/package.json` | Browser HUD, chat, ops dashboard, studio, gestures, auth |
-| Desktop shell | Tauri 2 + Rust | `frontend/src-tauri/Cargo.toml` | Native desktop app, tray, shortcuts, updater, OS keyring |
+| Desktop shell | Tauri 2 + Rust | `frontend/src-tauri/Cargo.toml` | Native desktop app, tray, shortcuts, updater, OS keyring, hardened CSP |
+| Android mobile app | Tauri 2 Mobile + Kotlin + Gradle | `android/` | `com.dhiyami.phone` plugins (Brain, Command, Pilot, Voice, Update, Lessons), QR PC link, offline Gemma |
 | Companion app | Next.js 16, React 19, TypeScript 5.7, Electron 45 | `Assistant/package.json` | AURA Assistant web/desktop companion |
+| Localization | JSON language packs | `src/dhiyami/languages/` | Modular UI/assistant localization (`en.json`, `hi.json`) |
 | Local operations backend | Python stdlib HTTP server + `prod_runtime` + `system_operator_helper` | `scripts/ops_dev_server.py`, `scripts/system_operator_helper.py` | Ops Center, OS Operator (`19` `SYSTEM_TOOLS`), streaming tool loop, Swarm, security studio, biometric/voice/gesture APIs, telemetry |
 | Production runtime & cache | Redis 7 (+ in-memory LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA | `src/dhiyami/server/prod_runtime.py` | Caching, pooling, RBAC/RLS, circuit breakers, queues, backups, P95 tracing |
 | Swarm & specialized tools | 50 grouped agents (11 groups), 123 Cyber tools, 59 AI/ML tools | `multi_agent.py`, `cyber_arsenal_pack.py`, `aiml_arsenal_pack.py` | Parallel agent orchestration, real security/ML execution, grouped reports |
 | Primary datastore | SQLite (WAL + connection pool + indexes), JSON/TOML configs | `prod_runtime.py`, `dhiyami_safety.py`, `rusqlite` | Local config, memory, traces, telemetry, audit, jobs, backups, RLS state |
-| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend (`168`), Assistant (`32`), Python backend (`18`), full test lanes |
+| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend (`59` test files), Assistant (`32` tests), Python (`730` test files) |
+| CI/CD & security automation | GitHub Actions (14 workflows), SAST, advisory exceptions | `.github/`, `SECURITY.md` | CI, frontend/desktop/docker validation, docs, SAST, release automation |
 | Deployment & scaling | Docker, Compose HA (Nginx LB + Redis + 3 API replicas), Render, systemd, launchd, rollback | `deploy/`, `deploy/prod/`, `render.yaml` | Local, staging, horizontal scaling, CDN edge rules, health-gated rollbacks |
 
 ---
@@ -270,7 +273,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 - **MediaPipe Tasks Vision:** face landmarker and gesture recognizer in the frontend (`@mediapipe/tasks-vision`, model assets under `frontend/public/mediapipe/`).
 - **Hand gestures:** wayland/Sway gesture helper (`scripts/hand_gesture_helper.py`) with configurable OS actions.
 - **Screen/desktop:** screenshot, OCR/digitalisation, window/process/app management, browser tools, and optional Windows UI Automation.
-- **3D HUD:** custom WebGL/canvas orb and HUD animations, plus a three.js-based sentinel/head public asset.
+- **3D HUD & Sentinel Mode:** custom WebGL2 neural orb (automatically disposed when switching to humanoid mode to avoid WebGL context loss) and **Sentinel Mode** (`frontend/public/sentinel/index.html`) — Three.js 0.170.0 (`EffectComposer`, `UnrealBloomPass`, ~90k particles, Lee Perry-Smith featureless scan) with a standalone animated Canvas 2D hologram fallback (ridged mountains, branching amber lightning rivers, particle bust, gold neural plexus, dust), immediate module-error fallback triggers, and per-path `SENTINEL_CSP` / `X-Frame-Options: SAMEORIGIN` middleware (`src/dhiyami/server/middleware.py`).
 
 ---
 
@@ -289,7 +292,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 - **PWA:** `vite-plugin-pwa` with generated service worker and manifest.
 - **Fonts/assets:** Geist variable font, MediaPipe models under `public/mediapipe/`.
 - **Analytics client:** `posthog-js` dependency with local guard/configuration controls.
-- **Tests:** Vitest 5 (35 test files, 168 tests in the current tree).
+- **Tests:** Vitest 5 (59 test files in the current tree).
 - **Build output:** `npm run build` emits code-split assets (route-lazy `App` + `DhiyamiPage`, `7.38 kB` entry chunk) to `../src/dhiyami/server/static/` for the FastAPI server with zero Vite/Rollup warnings.
 
 ### Tauri desktop (`frontend/src-tauri/`)
@@ -299,6 +302,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 - **Rust dependencies:** `tokio`, `reqwest`, `serde`, `serde_json`, `toml_edit`, and platform-specific `keyring` backends (macOS/Windows/Linux Secret Service).
 - **Packaging:** `npm run tauri build`; deep-link scheme is `dhiyami`.
 - **OS integration:** tray icon, autostart, global shortcuts, updater, native notifications, window management.
+- **Security policy & CSP:** `frontend/src-tauri/tauri.conf.json` allows `https://cdn.jsdelivr.net` in `script-src` and `'self'` in `frame-src` solely for the sandboxed same-origin Sentinel iframe.
 
 ### Frontend routes
 
@@ -394,7 +398,7 @@ Treat those items as the documented product blueprint unless the corresponding a
 | Area | Tooling | Example |
 |---|---|---|
 | Python syntax | `compileall` | `python3 -m compileall -q src tests scripts examples` |
-| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 -W default scripts/test_dhiyami_backend.py -v` (`20` integration tests), `python3 -m unittest tests.test_Urvashi_ops`, `make test` |
+| Python tests | `unittest` / `pytest` / `pytest-asyncio` / `respx` | `python3 -W default scripts/test_dhiyami_backend.py -v` (`20` integration tests), `python3 -m unittest tests.test_jarvis_ops`, `make test` |
 | Python lint/format | Ruff | `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/` |
 | Frontend build | TypeScript + Vite | `cd frontend && npm run build` |
 | Frontend tests | Vitest | `cd frontend && npm test -- --run` |
@@ -404,7 +408,7 @@ Treat those items as the documented product blueprint unless the corresponding a
 | Shell scripts | `bash -n` | syntax check all `.sh` files |
 | Rust | Cargo / rustfmt / clippy | `cargo test --manifest-path rust/Cargo.toml` when Rust toolchain is installed |
 
-The Python test tree contains **693 test files** and uses pytest markers for optional hardware, network, live-inference, cloud, Docker, and model-hub lanes. Optional/live tests are intentionally not part of the default fast path.
+The Python test tree contains **730 test files** and uses pytest markers for optional hardware, network, live-inference, cloud, Docker, and model-hub lanes. Optional/live tests are intentionally not part of the default fast path.
 
 ### Prerequisites for full checks
 
