@@ -67,6 +67,61 @@ cloud-keys.env
 !.env.example
 !**/.env.example
 !deploy/prod/staging.env.example
+!deploy/docker/.env.example
+
+# Keys, certificates, keystores & cloud credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.der
+*.ovpn
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+secrets/
+**/secrets/
+credentials.json
+**/credentials.json
+client_secret*.json
+*service-account*.json
+*service_account*.json
+google-services.json
+GoogleService-Info.plist
+keystore.properties
+phone.key
+**/phone.key
+.npmrc
+.pypirc
+.netrc
+
+# Private exports, local transcripts & internal notes (never publish)
+CONVERSATION_HISTORY.md
+DHIYAMI_CHANGES_AND_GUIDE.md
+*_CONVERSATION*.md
+*_TRANSCRIPT*.md
+SECURITY-INTERNAL*.md
+*.local.md
+
+# Local ops state & security captures
+ops_state.json
+ops_memory.json
+ops_prefs.json
+ops_reminders.json
+dhiyami-look.json
+dhiyami_history.jsonl
+*.har
+*.pcap
+*.pcapng
+*.burp
+nmap_*.xml
 
 # Project
 *.sqlite
@@ -184,3 +239,6 @@ android/build/
 android/app/build/
 android/*.apk
 android/*.aab
+*.apk
+*.aab
+*.ipa
