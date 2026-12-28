@@ -24,8 +24,8 @@ For the high-level product overview, see [README.md](README.md). For the five-pr
 | Production runtime & cache | Redis 7 (+ in-memory LRU fallback), SQLite WAL pool, Brotli/Gzip, Argon2id/scrypt, TOTP 2FA | `src/dhiyami/server/prod_runtime.py` | Caching, pooling, RBAC/RLS, circuit breakers, queues, backups, P95 tracing |
 | Swarm & specialized tools | 50 grouped agents (11 groups), 123 Cyber tools, 59 AI/ML tools | `multi_agent.py`, `cyber_arsenal_pack.py`, `aiml_arsenal_pack.py` | Parallel agent orchestration, real security/ML execution, grouped reports |
 | Primary datastore | SQLite (WAL + connection pool + indexes), JSON/TOML configs | `prod_runtime.py`, `dhiyami_safety.py`, `rusqlite` | Local config, memory, traces, telemetry, audit, jobs, backups, RLS state |
-| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend (`59` test files), Assistant (`32` tests), Python (`730` test files) |
-| CI/CD & security automation | GitHub Actions (14 workflows), SAST, advisory exceptions | `.github/`, `SECURITY.md` | CI, frontend/desktop/docker validation, docs, SAST, release automation |
+| Testing | Vitest, Python `unittest`/`pytest`, TypeScript, shell checks | Repo scripts | Frontend (`56` test files), Assistant (`32` tests), Python (`730` test files) |
+| Quality & security automation | Pre-commit (Ruff), SAST & secret scanners, dependency audit checks | `.pre-commit-config.yaml`, `frontend/scripts/check-audit.mjs`, `SECURITY.md` | Lint/format hooks, scanner/redaction coverage, advisory exception checks |
 | Deployment & scaling | Docker, Compose HA (Nginx LB + Redis + 3 API replicas), Render, systemd, launchd, rollback | `deploy/`, `deploy/prod/`, `render.yaml` | Local, staging, horizontal scaling, CDN edge rules, health-gated rollbacks |
 
 ---
@@ -292,7 +292,7 @@ Channel dependencies are split into optional extras such as `channel-telegram`, 
 - **PWA:** `vite-plugin-pwa` with generated service worker and manifest.
 - **Fonts/assets:** Geist variable font, MediaPipe models under `public/mediapipe/`.
 - **Analytics client:** `posthog-js` dependency with local guard/configuration controls.
-- **Tests:** Vitest 5 (59 test files in the current tree).
+- **Tests:** Vitest 5 (56 test files in the current tree).
 - **Build output:** `npm run build` emits code-split assets (route-lazy `App` + `DhiyamiPage`, `7.38 kB` entry chunk) to `../src/dhiyami/server/static/` for the FastAPI server with zero Vite/Rollup warnings.
 
 ### Tauri desktop (`frontend/src-tauri/`)
