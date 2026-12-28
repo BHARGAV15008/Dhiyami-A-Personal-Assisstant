@@ -1,0 +1,85 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build & compiled outputs
+build/
+dist/
+coverage/
+server.js
+*.tsbuildinfo
+.vite/
+.cache/
+.turbo/
+
+# Environment variables & secrets (keep .env.example as template only)
+.env
+.env.*
+!.env.example
+*.env.local
+
+# Private keys, certificates & cloud/API credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.csr
+*.gpg
+secrets/
+credentials*.json
+service-account*.json
+*firebase-adminsdk*.json
+firebase-applet-config.json
+client_secret*.json
+token*.json
+.npmrc
+.netrc
+
+# Runtime data, auth stores, TOTP secrets, knowledge base & backups
+data/
+data/ops-admin.json
+data/knowledge-base.json
+data/backups/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.dump
+*.bak
+*.sql.gz
+
+# Logs & crash reports
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Browser automation, test artifacts & local uploads
+.playwright-cli/
+test-results/
+playwright-report/
+.aistudio/
+public/assets/aistudio/
+
+# Desktop / Tauri build artifacts
+src-tauri/target/
+*.dmg
+*.AppImage
+*.msi
+*.exe
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
