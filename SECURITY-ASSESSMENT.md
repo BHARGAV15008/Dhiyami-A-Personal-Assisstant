@@ -4,7 +4,7 @@ _Method: security checklists — 02 Vulnerability Scanning, 09 Web Application S
 
 ## Verdict
 
-**App strength: strong for a local-first assistant, after remediation.** No critical/high/medium issues remain in the reviewed HTTP server and Assistant API request paths. The remediation pass closed CSRF/Origin/Content-Type gaps in `scripts/ops_dev_server.py` and `Assistant/`, blocked non-loopback binds without `DHIYAMI_API_KEY`, removed a forged-webhook fallback secret in the Assistant billing route, deleted dead/broken container-sandbox code, brought frontend and Assistant dependency audits to zero, and removed the exposed local `.env.local` / `.claude` files. Remaining work is rotating any keys that were stored in those deleted files and running the full Python/Rust test suites where those toolchains are installed.
+**App strength: strong for a local-first assistant, after remediation.** No critical/high/medium issues remain in the reviewed HTTP server and Assistant API request paths. The remediation pass closed CSRF/Origin/Content-Type gaps in `scripts/ops_dev_server.py` and `Assistant/`, blocked non-loopback binds without `DHIYAMI_API_KEY`, removed a forged-webhook fallback secret in the companion webhook route, deleted dead/broken container-sandbox code, brought frontend and Assistant dependency audits to zero, and removed the exposed local `.env.local` / `.claude` files. Remaining work is rotating any keys that were stored in those deleted files and running the full Python/Rust test suites where those toolchains are installed.
 
 ---
 
@@ -39,7 +39,7 @@ _Method: security checklists — 02 Vulnerability Scanning, 09 Web Application S
 | A04 Insecure Design | **OK with opt-in caveat** | Approval-gated side effects (email send, PC power, file move) wait for an explicit user "yes". The biometric gate exists but `authMode` defaults to `off`; enable it (`voice_or_face`, `voice_only`, `face_only`, `voice_and_face`) before relying on it. | `dhiyami_brain._approved`, `scripts/biometric_auth_helper.py` |
 | A05 Security Misconfiguration | **INFO** | API docs (`/docs`, `/redoc`, `/openapi.json`) are gated when an API key is configured; FastAPI routes still lack full security headers (low impact on loopback). The Assistant proxy adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. | `auth_middleware._requires_auth`, `Assistant/src/proxy.ts` |
 | A06 Vulnerable Components | **OK** | Frontend `npm audit`: 0 vulnerabilities after `npm audit fix` (was 3 high). Assistant `npm audit`: **0 vulnerabilities** after removing the vulnerable optional `maker-dmg`/`appdmg`/`image-size` chain and switching macOS packaging to `@electron-forge/maker-zip`. Python `pip-audit` not re-run in the remediation environment. | §5 |
-| A07 Auth Failures | **OK (local) with caveats** | Loopback-only by default; `scripts/ops_dev_server.py` refuses a non-loopback bind unless `DHIYAMI_API_KEY` is set and enforces constant-time Bearer / `X-API-Key` auth when configured. Assistant shell/HTTP tool routes require login/API token; non-privileged Assistant routes still fall back to the local `default` user (prototype design — do not expose `Assistant/` beyond localhost unauthenticated). Separate `JWT_SECRET` in production; the Assistant billing webhook now refuses to verify without `RAZORPAY_WEBHOOK_SECRET`. | `scripts/ops_dev_server.py:check_bind_safety`, `src/dhiyami/server/auth_middleware.py`, `Assistant/src/lib/auth.ts`, `Assistant/src/app/api/billing/route.ts` |
+| A07 Auth Failures | **OK (local) with caveats** | Loopback-only by default; `scripts/ops_dev_server.py` refuses a non-loopback bind unless `DHIYAMI_API_KEY` is set and enforces constant-time Bearer / `X-API-Key` auth when configured. Assistant shell/HTTP tool routes require login/API token; non-privileged Assistant routes still fall back to the local `default` user (prototype design — do not expose `Assistant/` beyond localhost unauthenticated). Separate `JWT_SECRET` in production; the companion webhook now refuses to verify without its configured signing secret. | `scripts/ops_dev_server.py:check_bind_safety`, `src/dhiyami/server/auth_middleware.py`, `Assistant/src/lib/auth.ts` |
 | A08 Integrity Failures | **OK** | No `pickle`/`torch.load` on untrusted input (only eval fixtures). | `src/dhiyami/evals/datasets/*` |
 | A09 Logging Failures | **OK** | Action log present; secrets redacted from logs. | `src/dhiyami/server/dhiyami_safety.py` |
 | A10 SSRF | **OK in Python; Assistant mitigated by auth** | `src/dhiyami/security/ssrf.py` rejects private/loopback/link-local targets and is used by `tools/http_request.py`, `tools/web_search.py`, `tools/browser.py`. Assistant custom HTTP tools have no equivalent IP filter yet, but creating/running them now requires authentication. | `src/dhiyami/security/ssrf.py`, `Assistant/src/lib/request-guard.ts` |
@@ -78,7 +78,7 @@ Git hygiene:
 **Local credential cleanup (files removed; rotate keys out of band):**
 - `Assistant/.env.local` held live provider API keys (Anthropic, Groq, NVIDIA and related values) and was **deleted** during remediation.
 - `Assistant/.claude/settings.json` held local agent settings and possibly credentials and was **deleted**.
-- Neither file was printed or committed. Because the keys existed on disk, rotate the keys they contained with each provider and replace the configured values only through runtime/secret-management mechanisms (see `Assistant/.env.example` for required variable names: `JWT_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, optional `ASSISTANT_ALLOWED_ORIGINS` / `ASSISTANT_ALLOWED_HOSTS`).
+- Neither file was printed or committed. Because the keys existed on disk, rotate the keys they contained with each provider and replace the configured values only through runtime/secret-management mechanisms (see `Assistant/.env.example` for required authentication, webhook and origin variables).
 
 ---
 
@@ -94,6 +94,6 @@ Git hygiene:
 
 ## 6. Prioritized remaining remediation
 
-1. **Rotate exposed provider keys (High):** rotate every key that was stored in the now-deleted `Assistant/.env.local` / `Assistant/.claude/settings.json`; set real `JWT_SECRET` and `RAZORPAY_WEBHOOK_SECRET` values in deployment secrets.
+1. **Rotate exposed provider keys (High):** rotate every key that was stored in the now-deleted `Assistant/.env.local` / `Assistant/.claude/settings.json`; set real `JWT_SECRET` and webhook signing secret values in deployment secrets.
 2. **Run the missing suites in CI (Medium):** execute full `pytest`, Rust workspace tests, `pip-audit` + frontend/Assistant `npm audit`. The CI workflow files referenced by some docs are not present in this tree.
 3. **Defense-in-depth (Low):** add security headers to FastAPI responses, per-session rate limits if ever bound beyond localhost, and an SSRF IP filter for Assistant custom HTTP tools.
