@@ -6,10 +6,10 @@ use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
 
 fn voice<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("Dhiyamivoice")
+    Builder::new("dhiyamivoice")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _api.register_android_plugin("com.Dhiyami.phone", "VoicePlugin")?;
+            _api.register_android_plugin("com.dhiyami.phone", "VoicePlugin")?;
             Ok(())
         })
         .build()
@@ -17,10 +17,10 @@ fn voice<R: Runtime>() -> TauriPlugin<R> {
 
 /// The phone's own brain: Gemma on the phone, and AI services a web page can't call.
 fn brain<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("Dhiyamibrain")
+    Builder::new("dhiyamibrain")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _api.register_android_plugin("com.Dhiyami.phone", "BrainPlugin")?;
+            _api.register_android_plugin("com.dhiyami.phone", "BrainPlugin")?;
             Ok(())
         })
         .build()
@@ -28,10 +28,10 @@ fn brain<R: Runtime>() -> TauriPlugin<R> {
 
 /// Pilot: does things in other apps for you, once Android's Accessibility switch is on.
 fn pilot<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("Dhiyamipilot")
+    Builder::new("dhiyamipilot")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _api.register_android_plugin("com.Dhiyami.phone", "PilotPlugin")?;
+            _api.register_android_plugin("com.dhiyami.phone", "PilotPlugin")?;
             Ok(())
         })
         .build()
@@ -39,10 +39,21 @@ fn pilot<R: Runtime>() -> TauriPlugin<R> {
 
 /// Instant commands that need no AI: open an app, alarms, timers, music, volume, flashlight.
 fn command<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("Dhiyamicommand")
+    Builder::new("dhiyamicommand")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _api.register_android_plugin("com.Dhiyami.phone", "CommandPlugin")?;
+            _api.register_android_plugin("com.dhiyami.phone", "CommandPlugin")?;
+            Ok(())
+        })
+        .build()
+}
+
+/// Dhiyami's own updates: download a new version from this project's releases, open Android's installer.
+fn update<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("dhiyamiupdate")
+        .setup(|_app, _api| {
+            #[cfg(target_os = "android")]
+            _api.register_android_plugin("com.dhiyami.phone", "UpdatePlugin")?;
             Ok(())
         })
         .build()
@@ -55,6 +66,7 @@ pub fn run() {
         .plugin(brain())
         .plugin(pilot())
         .plugin(command())
+        .plugin(update())
         .run(tauri::generate_context!())
         .expect("error while running Dhiyami");
 }

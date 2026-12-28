@@ -1,4 +1,4 @@
 // Desktop build of the phone shell, for quick checks only; the real desktop app is frontend/src-tauri.
 fn main() {
-    Dhiyami_phone_lib::run()
+    dhiyami_phone_lib::run()
 }

@@ -1,4 +1,4 @@
-package com.Dhiyami.phone
+package com.dhiyami.phone
 
 import android.graphics.Color
 import android.os.Bundle

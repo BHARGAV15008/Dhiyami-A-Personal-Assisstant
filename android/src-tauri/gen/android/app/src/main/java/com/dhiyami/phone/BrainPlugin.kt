@@ -1,12 +1,15 @@
-package com.Dhiyami.phone
+package com.dhiyami.phone
 
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -37,6 +40,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.runBlocking
+
+@InvokeArg
+class SaveQrArgs {
+    var png: String = "" // base64
+}
 
 @InvokeArg
 class CloudArgs {
@@ -317,6 +325,31 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** The support QR code, into your gallery: UPI apps can read it there. Needs no permission from Android 10 on. */
+    @Command
+    fun saveqr(invoke: Invoke) {
+        val png = Base64.decode(invoke.parseArgs(SaveQrArgs::class.java).png, Base64.DEFAULT)
+        if (Build.VERSION.SDK_INT < 29) return invoke.reject("This Android can't save it from here. Take a screenshot instead.")
+        work.execute {
+            val gallery = activity.contentResolver
+            val about = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "Dhiyami-UPI-QR.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Dhiyami")
+            }
+            var file: Uri? = null
+            try {
+                file = gallery.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about)!!
+                gallery.openOutputStream(file)!!.use { it.write(png) }
+                invoke.resolve()
+            } catch (e: Exception) {
+                Log.w("Dhiyami", "Saving the QR code", e)
+                file?.let { gallery.delete(it, null, null) } // no empty picture in the gallery
+                invoke.reject("I couldn't save it. Take a screenshot instead.")
+            }
+        }
+    }
+
     /** Only when you tap Paste (Android shows its own notice too). */
     @Command
     fun paste(invoke: Invoke) {
@@ -329,7 +362,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     // ------------------------------------------------------- encrypted key vault
-    private val vaultPrefs by lazy { activity.getSharedPreferences("Dhiyami_vault", Context.MODE_PRIVATE) }
+    private val vaultPrefs by lazy { activity.getSharedPreferences("dhiyami_vault", Context.MODE_PRIVATE) }
     private val vaultLock = Any()
 
     private fun vaultKey(): SecretKey {
@@ -413,7 +446,11 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
             "google" to "https://aistudio.google.com/apikey",
             "claude" to "https://platform.claude.com/settings/keys",
             "openai" to "https://platform.openai.com/api-keys",
-            "star" to "https://github.com/codeWithNitish01/OpenDhiyami",
+            "star" to "https://github.com/codeWithNitish01/Dhiyami",
+            "problem" to "https://github.com/codeWithNitish01/Dhiyami/issues/new",
+            "releases" to "https://github.com/codeWithNitish01/Dhiyami/releases",
+            "privacy" to "https://github.com/codeWithNitish01/Dhiyami#privacy",
+            "credits" to "https://github.com/codeWithNitish01/Dhiyami/blob/main/android/CREDITS.md",
         )
         // Gemma 4 E2B (Apache 2.0), text and pictures, pinned to one published version.
         const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm"
@@ -422,7 +459,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
         const val ID = "download"
         const val FAILED = "failed"
         const val GPU_STRIKES = "gpu_strikes"
-        const val VAULT_ALIAS = "com.Dhiyami.phone.vault"
+        const val VAULT_ALIAS = "com.dhiyami.phone.vault"
         const val VAULT_IV = "iv"
         const val VAULT_CT = "ct"
     }

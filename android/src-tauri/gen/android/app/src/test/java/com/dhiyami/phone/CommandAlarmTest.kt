@@ -1,4 +1,4 @@
-package com.Dhiyami.phone
+package com.dhiyami.phone
 
 import java.util.Calendar
 import org.junit.Assert.assertEquals

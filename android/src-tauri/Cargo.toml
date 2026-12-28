@@ -1,12 +1,12 @@
 [package]
-name = "Dhiyami-phone"
+name = "dhiyami-phone"
 version = "1.0.1"
 description = "Open Dhiyami for Android: the Dhiyami HUD, standalone or linked to the desktop app"
 edition = "2021"
 license = "Apache-2.0"
 
 [lib]
-name = "Dhiyami_phone_lib"
+name = "dhiyami_phone_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

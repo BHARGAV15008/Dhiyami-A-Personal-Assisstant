@@ -1,4 +1,4 @@
-package com.Dhiyami.phone
+package com.dhiyami.phone
 
 import android.app.Activity
 import android.app.SearchManager

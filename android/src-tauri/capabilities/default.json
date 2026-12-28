@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "default",
-  "description": "The Dhiyami HUD: core APIs and the phone voice and brain plugins",
+  "description": "The Dhiyami HUD: core APIs and the phone own plugins",
   "windows": ["main"],
-  "permissions": ["core:default", "Dhiyamivoice:default", "Dhiyamibrain:default", "Dhiyamipilot:default", "Dhiyamicommand:default"]
+  "permissions": ["core:default", "dhiyamivoice:default", "dhiyamibrain:default", "dhiyamipilot:default", "dhiyamicommand:default", "dhiyamiupdate:default"]
 }
