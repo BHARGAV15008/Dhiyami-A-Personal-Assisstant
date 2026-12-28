@@ -1568,12 +1568,6 @@ class DhiyamiApp:
                 checked=lambda _i: bool(self.pilot),
             ),
             pystray.Menu.SEPARATOR,
-            Item(
-                "Support Dhiyami",
-                lambda *_: webbrowser.open(
-                    "https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant#support-dhiyami"
-                ),
-            ),
             Item("Quit Dhiyami", self.quit),
         )
 
