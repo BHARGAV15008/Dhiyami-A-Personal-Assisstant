@@ -91,49 +91,49 @@ It runs on your hardware by default. Cloud providers, connectors, analytics, and
 <table>
   <tr>
     <td width="33%" align="center">
-      <img src="assets/screenshots/dhiyami-hud.png" alt="Dhiyami Voice HUD" width="100%" />
+      <img src="assets/screenshots/dhiyami-hud.webp" alt="Dhiyami Voice HUD" width="100%" />
       <br /><b>Voice HUD</b> — Dark neural orb, system telemetry &amp; hands-free control
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/voice-studio-internet.png" alt="Voice Studio Internet Voice IDs" width="100%" />
+      <img src="assets/screenshots/voice-studio-internet.webp" alt="Voice Studio Internet Voice IDs" width="100%" />
       <br /><b>Internet Voice IDs</b> — Edge Multilingual HD, ElevenLabs, Cartesia &amp; OpenAI
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/voice-studio-clone.png" alt="Voice Demo Cloning Studio" width="100%" />
+      <img src="assets/screenshots/voice-studio-clone.webp" alt="Voice Demo Cloning Studio" width="100%" />
       <br /><b>Voice Cloning</b> — Record mic demo or upload audio to copy/clone voice
     </td>
   </tr>
   <tr>
     <td width="33%" align="center">
-      <img src="assets/screenshots/ops-swarm-report.png" alt="Grouped Multi-Agent Execution Report" width="100%" />
+      <img src="assets/screenshots/ops-swarm-report.webp" alt="Grouped Multi-Agent Execution Report" width="100%" />
       <br /><b>Grouped Execution Report</b> — Hierarchical Cyber &amp; AI/ML domain report &amp; MD export
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/ops-swarm-agents.png" alt="50-Agent Cyber & AI/ML Swarm" width="100%" />
+      <img src="assets/screenshots/ops-swarm-agents.webp" alt="50-Agent Cyber & AI/ML Swarm" width="100%" />
       <br /><b>50-Agent Swarm</b> — 30 Cyber &amp; Hacking + 17 AI/ML + 3 Core Agents (11 Groups)
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/ops-center.png" alt="Operations Command Center & 3D System Graph" width="100%" />
+      <img src="assets/screenshots/ops-center.webp" alt="Operations Command Center & 3D System Graph" width="100%" />
       <br /><b>Operations Center</b> — 188+ Tools, Multi-Provider Brain &amp; 3D System Universe
     </td>
   </tr>
   <tr>
     <td width="33%" align="center">
-      <img src="assets/screenshots/unified-studio.png" alt="Unified Startup & Security Studio" width="100%" />
+      <img src="assets/screenshots/unified-studio.webp" alt="Unified Startup & Security Studio" width="100%" />
       <br /><b>Unified Studio</b> — Startup AI/ML Arena, Pentest, Bug Bounty &amp; Audit Chain
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/chat-studio-dark.png" alt="Chat Studio Dark Mode" width="100%" />
+      <img src="assets/screenshots/chat-studio-dark.webp" alt="Chat Studio Dark Mode" width="100%" />
       <br /><b>Chat Studio (Dark Mode)</b> — Token telemetry &amp; one-click Hands-Free launcher
     </td>
     <td width="33%" align="center">
-      <img src="assets/screenshots/gestures-studio.png" alt="Hand Gesture Studio" width="100%" />
+      <img src="assets/screenshots/gestures-studio.webp" alt="Hand Gesture Studio" width="100%" />
       <br /><b>Hand Gesture Studio</b> — 36 single/two-hand MediaPipe OS &amp; Air Mouse actions
     </td>
   </tr>
   <tr>
     <td width="33%" align="center">
-      <img src="assets/screenshots/biometric-auth.png" alt="Biometric Voice & Face Auth Gate" width="100%" />
+      <img src="assets/screenshots/biometric-auth.webp" alt="Biometric Voice & Face Auth Gate" width="100%" />
       <br /><b>Biometric Auth Gate</b> — 478-pt 3D Face Mesh &amp; 34-D Voiceprint verification
     </td>
     <td width="33%" align="center"></td>
@@ -233,7 +233,7 @@ Read the full model in [docs/architecture/overview.md](docs/architecture/overvie
       <img src="assets/dhiyami-slack-icon.png" alt="Dhiyami integrations icon" width="72" />
     </td>
     <td valign="top">
-      Optional companion app built with <b>Next.js 16 App Router + React 19 + Electron 45</b>. Includes chat, agents/tasks, knowledge, memory, security workbench, voice, digitalisation, visualisation, settings, and billing/auth API routes. Ships with Vitest tests, TypeScript typechecking and Electron Forge packaging (ZIP for macOS, Squirrel for Windows, DEB for Linux).
+      Optional companion app built with <b>Next.js 16 App Router + React 19 + Electron 45</b>. Includes chat, agents/tasks, knowledge, memory, security workbench, voice, digitalisation, visualisation, settings, and local auth API routes. Ships with Vitest tests, TypeScript typechecking and Electron Forge packaging (ZIP for macOS, Squirrel for Windows, DEB for Linux).
     </td>
   </tr>
 </table>
@@ -504,7 +504,7 @@ python3 -m compileall -q src tests scripts examples
 python3 -m unittest tests.test_jarvis_ops
 python3 -W default scripts/test_dhiyami_backend.py -v   # 20 integration tests (OS operator, 161 tools, 50 agents, prod SRE suite)
 
-# Typecheck + Frontend Vitest + Production build (59 test files)
+# Typecheck + Frontend Vitest + Production build (56 test files)
 cd frontend
 npx tsc --noEmit
 npm test -- --run
