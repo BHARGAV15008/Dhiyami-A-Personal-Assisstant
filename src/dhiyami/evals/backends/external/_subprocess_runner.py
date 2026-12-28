@@ -287,9 +287,13 @@ def _try_start_rapl() -> Optional[_Sampler]:
             self._last_t = now_t
             return (d_uj * 1e-6) / d_t if d_t > 0 else 0.0
 
-    s = _RaplSampler()
-    s.start()
-    return s
+    try:
+        s = _RaplSampler()
+        s.start()
+        return s
+    except OSError as e:
+        LOGGER.debug("rapl_unavailable: %s", e)
+        return None
 
 
 def _start_sampler() -> _Sampler:

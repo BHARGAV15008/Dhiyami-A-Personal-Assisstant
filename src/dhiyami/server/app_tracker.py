@@ -154,17 +154,19 @@ def usage(day: str = "today", top: int = 10) -> dict[str, Any]:
             d = date.fromisoformat(str(day).strip())
         except ValueError:
             d = date.today()
-    con = _db()
-    try:
+    with _db() as con:
         rows = con.execute(
             "SELECT app, seconds FROM usage WHERE day = ? ORDER BY seconds DESC LIMIT ?",
             (d.isoformat(), max(1, min(int(top or 10), 30))),
         ).fetchall()
-    finally:
-        con.close()
+        # The whole day, not just the top apps listed.
+        total = con.execute(
+            "SELECT COALESCE(SUM(seconds), 0) FROM usage WHERE day = ?",
+            (d.isoformat(),),
+        ).fetchone()[0]
     return {
         "day": d.isoformat(),
-        "total_minutes": round(sum(s for _, s in rows) / 60),
+        "total_minutes": round(total / 60),
         "apps": [{"app": a, "minutes": round(s / 60, 1)} for a, s in rows],
         "current_app": _current or None,
     }

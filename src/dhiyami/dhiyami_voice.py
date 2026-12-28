@@ -16,6 +16,8 @@ import threading
 
 import numpy as np
 
+from dhiyami import languages
+
 VOICE = os.environ.get("DHIYAMI_VOICE", "en-GB-HollieNeural")
 PITCH = os.environ.get("DHIYAMI_PITCH", "+0Hz")
 RATE = os.environ.get("DHIYAMI_RATE", "+0%")
@@ -87,7 +89,7 @@ PROFILES: dict[str, dict[str, object]] = {
 # Dhiyami speaks with a female voice in every language. The base voice is English
 # (mature British female); these localized female neural voices take over when the
 # reply contains another script, so Hindi/Tamil/Arabic/etc. never fall back to a man.
-HINDI_VOICE = os.environ.get("DHIYAMI_HINDI_VOICE", "hi-IN-SwaraNeural")
+HINDI_VOICE = os.environ.get("DHIYAMI_HINDI_VOICE", languages.get("hi")["tts_voice"])
 FEMALE_VOICES: dict[str, str] = {
     "hi": HINDI_VOICE,
     "bn": os.environ.get("DHIYAMI_BENGALI_VOICE", "bn-IN-TanishaaNeural"),
@@ -130,8 +132,11 @@ FEMALE_VOICES: dict[str, str] = {
     "cs": os.environ.get("DHIYAMI_CZECH_VOICE", "cs-CZ-VlastaNeural"),
     "no": os.environ.get("DHIYAMI_NORWEGIAN_VOICE", "nb-NO-PernilleNeural"),
 }
-# Urvashi keeps a male voice even when the reply is in Hindi or another language.
-Urvashi_HINDI_VOICE = os.environ.get("Urvashi_HINDI_VOICE", "hi-IN-MadhurNeural")
+# Male profiles keep a male voice even when the reply is in Hindi or another language.
+Urvashi_HINDI_VOICE = os.environ.get(
+    "Urvashi_HINDI_VOICE",
+    languages.get("hi").get("male_tts_voice") or "hi-IN-MadhurNeural",
+)
 MALE_VOICES: dict[str, str] = {
     "hi": Urvashi_HINDI_VOICE,
     "bn": "bn-IN-BashkarNeural",
@@ -199,13 +204,8 @@ _SCRIPT_RULES: list[tuple[str, re.Pattern[str]]] = [
 ]
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
-# ponytail: a word list, not a language model; grow it from what dhiyami actually says.
-_HINGLISH = set(
-    "hai hain tha thi nahi nahin kya kyun kyon haan aur toh bhi abhi kuch koi baat kar karo "
-    "karna karenge karunga raha rahi rahe gaya gayi bolo batao theek thik accha acha aap tum "
-    "mujhe aapka aapki aapko kaise kaisa kab kahan yeh woh mein ka ki ke ko se ne lekin "
-    "kyunki bahut zyada thoda thodi chahiye sakta sakte hoga hogi baad pehle aaj kal".split()
-)
+# ponytail: a word list, not a language model; kept in the Hindi language pack.
+_HINGLISH = set(languages.get("hi")["latin_words"])
 
 
 def _is_hinglish(text: str) -> bool:
@@ -224,7 +224,7 @@ def detect_language(text: str) -> str | None:
 
 def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
-    if re.search("[\u0900-\u097f]", text):
+    if re.search(languages.get("hi")["script"], text):
         return True
     return _is_hinglish(text)
 
@@ -277,6 +277,23 @@ def warm() -> None:
     threading.Thread(target=load, name="dhiyami-voice-warm", daemon=True).start()
 
 
+def _resolve_voice(
+    text: str, voice: str | None = None, profile: str | None = None
+) -> tuple[str, str, str, str, float | None]:
+    """Pick target voice, base voice, rate, pitch and FX amount for a profile."""
+    prof_key = (profile or "").strip().lower()
+    prof = PROFILES.get(prof_key) or next(
+        (v for k, v in PROFILES.items() if k.lower() == prof_key), None
+    )
+    chosen_voice = str(prof["voice"]) if prof and not voice else (voice or VOICE)
+    chosen_rate = str(prof["rate"]) if prof else RATE
+    chosen_pitch = str(prof["pitch"]) if prof else PITCH
+    fx_amount = float(prof["fx"]) if prof else None  # type: ignore[arg-type]
+    is_male = prof_key in ("urvashi", "andrew", "arjun")
+    target_voice = localized_voice(text, male=is_male) or chosen_voice
+    return target_voice, chosen_voice, chosen_rate, chosen_pitch, fx_amount
+
+
 def synth(
     text: str, voice: str | None = None, profile: str | None = None
 ) -> tuple[np.ndarray, int]:
@@ -284,13 +301,9 @@ def synth(
     import edge_tts
     import soundfile as sf
 
-    prof = PROFILES.get((profile or "").strip().lower())
-    chosen_voice = str(prof["voice"]) if prof and not voice else (voice or VOICE)
-    chosen_rate = str(prof["rate"]) if prof else RATE
-    chosen_pitch = str(prof["pitch"]) if prof else PITCH
-    fx_amount = float(prof["fx"]) if prof else None  # type: ignore[arg-type]
-    is_male = (profile or "").strip().lower() == "Urvashi"
-    target_voice = localized_voice(text, male=is_male) or chosen_voice
+    target_voice, chosen_voice, chosen_rate, chosen_pitch, fx_amount = _resolve_voice(
+        text, voice, profile
+    )
 
     async def grab(voice_name: str) -> bytes:
         buf = b""

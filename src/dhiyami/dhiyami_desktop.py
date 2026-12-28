@@ -1,17 +1,18 @@
-"""dhiyami desktop app: a tray icon that keeps dhiyami running in the background
-and always listening for "dhiyami".
+"""Dhiyami desktop app: a tray icon that keeps Dhiyami running in the background
+and always listening for "Dhiyami".
 
-Run:  .venv\\Scripts\\pythonw.exe -m dhiyami.dhiyami_desktop
-(the tray menu can also make it start with Windows).
+Run:  .venv\\Scripts\\pythonw.exe -m dhiyami.dhiyami_desktop   (Windows)
+      .venv/bin/python -m dhiyami.dhiyami_desktop            (Linux)
+(the tray menu can also make it start at login).
 
 Privacy by design:
 - Microphone audio never leaves this PC. The wake word (openWakeWord) and
   speech-to-text (faster-whisper) both run locally. Only the sentence you say
-  after "dhiyami" is sent, as text, to the dhiyami server on 127.0.0.1.
-- After a reply dhiyami listens for a follow-up for a few seconds only, so
+  after "Dhiyami" is sent, as text, to the Dhiyami server on 127.0.0.1.
+- After a reply Dhiyami listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
-- "Private voice" in the tray speaks with the offline Windows voice, so reply
-  text isn't sent to Microsoft's online neural voice either.
+- "Private voice" in the tray speaks with the offline Windows voice (espeak-ng on
+  Linux), so reply text isn't sent to Microsoft's online neural voice either.
 - The mic pauses while the HUD page is listening (no double answers), and
   "Listening" in the tray turns it off completely.
 """
@@ -25,6 +26,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -37,8 +39,9 @@ from urllib.parse import urlparse
 import httpx
 import numpy as np
 
-from dhiyami import voice_id
+from dhiyami import first_run, voice_id
 from dhiyami.core.paths import get_config_dir
+from dhiyami.server.browser_control import LINUX_BROWSERS
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
@@ -51,14 +54,21 @@ SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+IS_WIN = sys.platform == "win32"
+AUTOSTART = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    / "autostart"
+    / "dhiyami.desktop"
+)  # Linux: the freedesktop login-autostart entry
 
 log = logging.getLogger("dhiyami.desktop")
 
 _DEFAULTS = {
     "listening": True,
+    "ollama_autostart": False,
     "private_voice": False,
     "mic": "",
-    "voice": "",  # "" = dhiyami voice
+    "voice": "",  # "" = Dhiyami voice
     "wake_threshold": 0.5,
     "follow_up_s": 8,
     "pause_s": 1.1,
@@ -69,13 +79,13 @@ _HALLUCINATION = re.compile(
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
-# ponytail: speech-to-text spellings of "dhiyami"; add more here if it misses you.
-_dhiyami = r"(dhiyami|dhiyamis|diyami|dhiami|dhyami|dhiyam|deeyami|deeami)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _dhiyami + r"\b\W*", re.I)
+# ponytail: speech-to-text spellings of "Dhiyami"; add more here if it misses you.
+_DHIYAMI = r"(dhiyami|dhiyamis|diyami|dhiami|dhyami|dhiyam|deeyami|deeami|urvashi|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _DHIYAMI + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
-    r"\b" + _dhiyami + r"\b", re.I
-)  # detection: "dhiyami" anywhere in the burst
-_STT_HINTS = "dhiyami, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+    r"\b" + _DHIYAMI + r"\b", re.I
+)  # detection: "Dhiyami" anywhere in the burst
+_STT_HINTS = "Dhiyami, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -88,7 +98,7 @@ def load_settings() -> dict:
     try:
         s = {**_DEFAULTS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
         if s["voice"] in ("en-US-ChristopherNeural", "en-GB-RyanNeural"):
-            # Old male Dhiyami defaults -> let the new mature female voice take over.
+            # old male Dhiyami defaults -> let the warm female voice take over
             s["voice"] = ""
         return s
     except (OSError, ValueError):
@@ -100,7 +110,7 @@ def save_settings(s: dict) -> None:
 
 
 def load_env() -> None:
-    """Same environment as 'Start dhiyami.cmd' (keys stay in memory, never logged)."""
+    """Same environment as 'Start Dhiyami.cmd' (keys stay in memory, never logged)."""
     for k, v in {
         "OMNIROUTE_SERVER_HOST": "127.0.0.1",
         "DHIYAMI_NUM_CTX": "8192",
@@ -147,7 +157,7 @@ def _is_dhiyami(port: int) -> bool:
 def _is_hud(port: int) -> bool:
     try:
         return (
-            "<title>dhiyami</title>"
+            "<title>Dhiyami</title>"
             in httpx.get(f"http://localhost:{port}/", timeout=2).text
         )
     except httpx.HTTPError:
@@ -176,76 +186,185 @@ def _uses_local_omniroute() -> bool:
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
 
 
-def ensure_services() -> None:
-    """Start OmniRoute and the dhiyami server (hidden) unless already running."""
-    global API, HUD, HUD_PORT
-    out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
-    if _uses_local_omniroute() and not _port_open(20128):
-        omni = Path(os.environ.get("APPDATA", "")) / "npm" / "omniroute.cmd"
-        log.info("Starting OmniRoute")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [str(omni), "--no-open"],  # nosemgrep
-                cwd=Path.home(),
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
+def _stt_language() -> str:
+    return os.environ.get("DHIYAMI_STT_LANGUAGE", "").strip().lower() or "en"
+
+
+def _omniroute_cmd() -> str | None:
+    """OmniRoute's launcher (npm's global install), or None when it isn't installed."""
+    appdata = os.environ.get("APPDATA")
+    if appdata and (npm := Path(appdata) / "npm" / "omniroute.cmd").exists():
+        return str(npm)
+    return shutil.which("omniroute")
+
+
+_LOOPBACK = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+
+
+def _ollama_cmd() -> str | None:
+    """Ollama's launcher: on PATH, or in the folder its installer picks by default —
+    that installer does not always add PATH, and a switch that silently does nothing
+    because of that is worse than no switch."""
+    if found := shutil.which("ollama"):
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        exe = Path(local) / "Programs" / "Ollama" / "ollama.exe"
+        if exe.exists():
+            return str(exe)
+    return None
+
+
+def _is_local_ollama(url: str) -> bool:
+    """An Ollama on this PC, which is the only one this program can start."""
+    return urlparse(url).hostname in _LOOPBACK
+
+
+def _ollama_answers(url: str) -> bool:
+    try:
+        return httpx.get(f"{url}/api/tags", timeout=1.5).is_success
+    except httpx.HTTPError:
+        return False
+
+
+def ensure_ollama(url: str, enabled: bool, out) -> str | None:  # noqa: ANN001
+    """Start Ollama for the local model, when the user asked for it. Returns a plain
+    problem for the tray, or None.
+
+    Off unless desktop.json says so: Dhiyami starting a service nobody asked for is
+    indistinguishable from a fault. It is already on for most Windows installs —
+    Ollama's own installer adds itself to the Run key — so this matters for the PCs
+    where it was turned off, or installed from a zip."""
+    if not enabled or _ollama_answers(url):
+        return None
+    if not _is_local_ollama(url):
+        log.info("Ollama is at %s, another machine: not starting it here", url)
+        return None
+    cmd = _ollama_cmd()
+    if cmd is None:
+        log.warning("Ollama isn't installed, so the local model can't be started")
+        return (
+            "Ollama isn't installed: the local model needs https://ollama.com/download"
         )
+    log.info("Starting Ollama")
+    if _spawn("Ollama", [cmd, "serve"], out, Path.home()) is None:
+        return "Ollama didn't start: the local model stays off until it does"
+    return None
+
+
+def _dhiyami_cmd() -> list[str]:
+    """Runs Dhiyami's CLI: never dhiyami.exe, which Smart App Control blocks (#46).
+    Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's."""
+    exe = str(ROOT / ".venv" / "Scripts" / "python.exe") if IS_WIN else sys.executable
+    return [exe, "-m", "dhiyami.cli"]
+
+
+def _spawn(what: str, cmd: list[str], out, cwd: Path) -> subprocess.Popen | None:  # noqa: ANN001
+    """Start a hidden background service. A failure is logged and returns None: one
+    service that can't start must not stop the others (or the tray) from coming up."""
+    try:
+        proc = subprocess.Popen(
+            cmd,  # nosemgrep
+            cwd=cwd,
+            stdout=out,
+            stderr=out,
+            creationflags=NOWIN,
+        )
+    except OSError as e:
+        log.error("Could not start %s (%s): %s", what, cmd[0], e)
+        return None
+    _CHILDREN.append(proc)
+    return proc
+
+
+def ensure_services() -> list[str]:
+    """Start OmniRoute and the Dhiyami server (hidden) unless already running.
+
+    Never raises for a service that can't start. Each one is logged and returned as a
+    short, plain problem, so the app still comes up (on the local model if need be)
+    and can say what is wrong."""
+    global API, HUD, HUD_PORT
+    problems: list[str] = []
+    out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
+    want_omni = _uses_local_omniroute() and not _port_open(20128)
+    if want_omni:
+        omni = _omniroute_cmd()
+        if omni is None:
+            log.warning(
+                "OmniRoute isn't installed and no DHIYAMI_PROVIDER is set, so Dhiyami "
+                "answers from the local model only. Run 'Start Dhiyami.cmd --setup' "
+                "to pick a cloud provider, or install OmniRoute "
+                "(npm install -g omniroute)."
+            )
+            problems.append("No cloud brain set up: answering from the local model")
+            want_omni = False
+        else:
+            log.info("Starting OmniRoute")
+            if _spawn("OmniRoute", [omni, "--no-open"], out, Path.home()) is None:
+                problems.append(
+                    "OmniRoute didn't start: answering from the local model"
+                )
+                want_omni = False
+    # Before the server, so the first reply already has a model to fall back to.
+    problem = ensure_ollama(
+        first_run.ollama_url(), bool(load_settings().get("ollama_autostart")), out
+    )
+    if problem:
+        problems.append(problem)
     port = _api_port()
     API = f"http://127.0.0.1:{port}"
     HUD_PORT = _pick_port(5173, _is_hud, "DHIYAMI_HUD_PORT")
     HUD = f"http://localhost:{HUD_PORT}/dhiyami"
     if (port, HUD_PORT) != (8000, 5173):
         log.info(
-            "Default ports are used by another app; dhiyami uses API %d, HUD %d",
+            "Default ports are used by another app; Dhiyami uses API %d, HUD %d",
             port,
             HUD_PORT,
         )
-    # The server runs straight from dhiyami's own Python: `dhiyami gui` would start it
+    # The server runs straight from Dhiyami's own Python: `dhiyami gui` would start it
     # through `uv`, which isn't installed everywhere ("uv is required"), so the HUD
     # alone goes through `dhiyami gui --no-server`.
+    server = None
     if not _port_open(port):
-        log.info("Starting dhiyami server")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "dhiyami.cli"]
-                + ["serve", "--port", str(port)],
-                cwd=ROOT,
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
+        log.info("Starting Dhiyami server")
+        server = _spawn(
+            "the Dhiyami server",
+            [*_dhiyami_cmd(), "serve", "--port", str(port)],
+            out,
+            ROOT,
         )
+        if server is None:
+            problems.append("The Dhiyami server didn't start")
+            return problems
     if not _is_hud(HUD_PORT):
-        log.info("Starting dhiyami HUD")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [
-                    str(ROOT / ".venv" / "Scripts" / "dhiyami.exe"),
-                    "gui",
-                    "--no-browser",
-                    "--no-server",
-                    "--api-port",
-                    str(port),
-                    "--frontend-port",
-                    str(HUD_PORT),
-                ],
-                cwd=ROOT,
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
-        )
+        log.info("Starting Dhiyami HUD")
+        hud_cmd = [*_dhiyami_cmd(), "gui", "--no-browser", "--no-server"]
+        hud_cmd += ["--api-port", str(port)]
+        hud_cmd += ["--frontend-port", str(HUD_PORT)]
+        if _spawn("the Dhiyami HUD", hud_cmd, out, ROOT) is None:
+            problems.append("The Dhiyami window (HUD) didn't start")
     for _ in range(180):
-        if (not _uses_local_omniroute() or _port_open(20128)) and _port_open(port):
-            return
+        if server is not None and server.poll() is not None:
+            log.error(
+                "The Dhiyami server stopped while starting (exit code %s); "
+                "its output is in desktop-services.log",
+                server.returncode,
+            )
+            problems.append("The Dhiyami server stopped while starting")
+            return problems
+        if (not want_omni or _port_open(20128)) and _port_open(port):
+            return problems
         time.sleep(1)
     log.warning("Services did not come up in time")
+    if not _port_open(port):
+        problems.append("The Dhiyami server didn't come up within 3 minutes")
+    else:
+        problems.append("OmniRoute didn't come up within 3 minutes")
+    return problems
 
 
 def stop_server() -> None:
-    """Stop dhiyami's own server on its port (to load new code), whoever started it."""
+    """Stop Dhiyami's own server on its port (to load new code), whoever started it."""
     import psutil
 
     port = int(API.rsplit(":", 1)[1])
@@ -277,27 +396,39 @@ def stop_services() -> None:
 
 
 def set_autostart(on: bool) -> None:
+    if not IS_WIN:
+        if on:
+            AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+            AUTOSTART.write_text(
+                "[Desktop Entry]\nType=Application\nName=Dhiyami\n"
+                f'Exec="{sys.executable}" -m dhiyami.dhiyami_desktop\n'
+            )
+        else:
+            AUTOSTART.unlink(missing_ok=True)
+        return
     import winreg
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         if on:
             exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
             winreg.SetValueEx(
-                k, "dhiyami", 0, winreg.REG_SZ, f'"{exe}" -m dhiyami.dhiyami_desktop'
+                k, "Dhiyami", 0, winreg.REG_SZ, f'"{exe}" -m dhiyami.dhiyami_desktop'
             )
         else:
             try:
-                winreg.DeleteValue(k, "dhiyami")
+                winreg.DeleteValue(k, "Dhiyami")
             except FileNotFoundError:
                 pass
 
 
 def autostart_on() -> bool:
+    if not IS_WIN:
+        return AUTOSTART.is_file()
     import winreg
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, "dhiyami")
+            winreg.QueryValueEx(k, "Dhiyami")
             return True
     except OSError:
         return False
@@ -307,7 +438,7 @@ def autostart_on() -> bool:
 
 
 def report_state(state: str) -> None:
-    """Tell the API our voice state, so the humanoid look in the dhiyami window follows it."""
+    """Tell the API our voice state, so the humanoid look in the Dhiyami window follows it."""
 
     def post():
         try:
@@ -316,6 +447,25 @@ def report_state(state: str) -> None:
             pass
 
     threading.Thread(target=post, daemon=True).start()
+
+
+def owner_voice(audio: np.ndarray) -> bool:
+    """Ask the server whether the owner said this. Unlike the local voice_id check,
+    it refuses a clip too short to judge while a send or PC action waits for a yes (#81)."""
+    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+    try:
+        r = httpx.post(
+            f"{API}/v1/dhiyami/voice/check",
+            params={"rate": SR, "conv": "desktop"},
+            content=pcm,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=5,
+        )
+        r.raise_for_status()
+        return r.json().get("owner") is not False
+    except Exception as exc:
+        log.warning("Voice check failed, checking locally: %s", exc)
+        return voice_id.is_owner(audio)
 
 
 # -- voice out ------------------------------------------------------------------------
@@ -329,13 +479,13 @@ def _words(text: str) -> list[str]:
 
 
 def is_echo(heard: str, said: list[str]) -> bool:
-    """Most of what was heard is words dhiyami just spoke."""
+    """Most of what was heard is words Dhiyami just spoke."""
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 2 and sum(w in spoken for w in words) >= 0.7 * len(words)
 
 
 def is_barge_in(heard: str, said: list[str]) -> bool:
-    """The user talking over dhiyami: 3+ real words, under 30% of them its own. Whisper
+    """The user talking over Dhiyami: 3+ real words, under 30% of them its own. Whisper
     invents words from short noise ("I'm sorry, I'm sorry"), so two isn't enough."""
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
@@ -361,7 +511,8 @@ class Mouth:
         threading.Thread(target=self._loop, daemon=True, name="dhiyami-mouth").start()
 
     def say(self, text: str) -> None:
-        if re.search(r"[a-z0-9]", text, re.I):
+        # A letter or digit in any script: Russian or Hindi replies were dropped (#160).
+        if re.search(r"[^\W_]", text):
             self.q.put((self.gen, text))
 
     def stop(self) -> None:
@@ -376,7 +527,7 @@ class Mouth:
                 pass
 
     def echo(self, heard: str) -> bool:
-        """True when the mic only caught dhiyami's own recent words (the desktop mic has no echo cancelling)."""
+        """True when the mic only caught Dhiyami's own recent words (the desktop mic has no echo cancelling)."""
         return is_echo(heard, [t for at, t in self.said if time.time() - at < 20])
 
     @property
@@ -389,6 +540,21 @@ class Mouth:
         return dhiyami_voice.synth(text, self.s.get("voice") or None)
 
     def _local(self, text: str, gen: int) -> None:
+        if not IS_WIN:
+            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+            if not espeak:
+                log.warning("No offline voice: install espeak-ng")
+                return
+            # text on stdin, so a reply starting with "-" is never read as a flag
+            p = subprocess.Popen([espeak], stdin=subprocess.PIPE)
+            p.stdin.write(text.encode())
+            p.stdin.close()
+            while p.poll() is None:
+                if gen != self.gen:
+                    p.terminate()
+                    return
+                time.sleep(0.1)
+            return
         import comtypes.client
 
         if self._sapi is None:
@@ -414,10 +580,12 @@ class Mouth:
             self.ready.put((gen, text, audio))
 
     def _loop(self) -> None:
-        import comtypes
         import sounddevice as sd
 
-        comtypes.CoInitialize()
+        if IS_WIN:
+            import comtypes
+
+            comtypes.CoInitialize()
         while True:
             gen, text, audio = self.ready.get()
             if gen != self.gen:
@@ -459,7 +627,7 @@ def _persona(text: str) -> str:
 
 class Brain:
     SYSTEM = (
-        "You are dhiyami, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
+        "You are Dhiyami, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
         "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
         "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
     )
@@ -468,14 +636,21 @@ class Brain:
         self.mouth = mouth
         self.history: list[dict] = []
 
+    @classmethod
+    def system_prompt(cls) -> str:
+        reply_language = os.environ.get("DHIYAMI_REPLY_LANGUAGE", "").strip()
+        if not reply_language:
+            return cls.SYSTEM
+        return f"{cls.SYSTEM} Always reply in {reply_language}, whatever language the request is in."
+
     def ask(self, text: str, on_text=None) -> str:
         self.history.append({"role": "user", "content": text})
         messages = [
-            {"role": "system", "content": self.SYSTEM},
+            {"role": "system", "content": self.system_prompt()},
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
             {
                 "role": "assistant",
-                "content": "I am dhiyami, sir, an Artificial Intelligence created by your creator.",
+                "content": "I am Dhiyami, sir, an Artificial Intelligence created by your creator.",
             },
             *self.history[-12:],
         ]
@@ -486,7 +661,11 @@ class Brain:
                 "POST",
                 f"{API}/v1/dhiyami/reply/stream",
                 timeout=180,
-                json={"conversation_id": "desktop", "messages": messages},
+                json={
+                    "conversation_id": "desktop",
+                    "messages": messages,
+                    "spoken": True,
+                },
             ) as r:
                 r.raise_for_status()
                 for delta in r.iter_text():
@@ -511,10 +690,19 @@ class Brain:
 # -- ears ------------------------------------------------------------------------------------
 
 
+def _mic_api() -> int:
+    """The audio API whose mics are listed: MME on Windows, PortAudio's default elsewhere."""
+    import sounddevice as sd
+
+    if not IS_WIN:
+        return sd.default.hostapi
+    return next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+
+
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    mme = _mic_api()
     mics = [
         (i, d["name"])
         for i, d in enumerate(sd.query_devices())
@@ -537,7 +725,7 @@ def pick_mic(wanted: str) -> int | None:
 def list_mics() -> list[str]:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    mme = _mic_api()
     return [
         d["name"]
         for d in sd.query_devices()
@@ -548,7 +736,7 @@ def list_mics() -> list[str]:
 
 
 # "Learn my voice" opens the voice setup in the window (recording there, never by ear:
-# by ear it learned dhiyami's own prompts). The server answers it and "forget my voice".
+# by ear it learned Dhiyami's own prompts). The server answers it and "forget my voice".
 _LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
 
 
@@ -560,7 +748,7 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "dhiyami" detector exists, so a tiny Whisper model checks the
+        # No ready-made offline "Dhiyami" detector exists, so a tiny Whisper model checks the
         # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
         wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
         stt = WhisperModel(
@@ -576,7 +764,7 @@ class Ears:
             audio,
             language="en",
             beam_size=1,
-            hotwords="dhiyami",
+            hotwords="Dhiyami",
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -638,7 +826,7 @@ class Ears:
                 and time.time() - mouth.last_spoke < s["follow_up_s"]
                 and self.app.conversing
             )
-            # While dhiyami talks (and for the room's echo just after) its own voice reaches the
+            # While Dhiyami talks (and for the room's echo just after) its own voice reaches the
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
             loud = level > max(noise * (6 if echoing else 3), 500)
@@ -680,7 +868,7 @@ class Ears:
                     )
                     and voice_id.is_owner(audio)
                 ):
-                    # You talked over dhiyami: stop and listen, no wake word needed.
+                    # You talked over Dhiyami: stop and listen, no wake word needed.
                     log.info("Barge-in")
                     mouth.stop()
                     self.app.set_state("hearing")
@@ -713,11 +901,11 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         self.app.set_state("thinking")
-        # beam 5 + the words dhiyami hears most: as fast as greedy here, fewer mishearings
+        # beam 5 + the words Dhiyami hears most: as fast as greedy here, fewer mishearings
         # ("bug boundary"). For more accuracy set DHIYAMI_DESKTOP_STT=small (about 4x slower on CPU).
         segs, _ = stt.transcribe(
             audio,
-            language="en",
+            language=_stt_language(),
             beam_size=5,
             vad_filter=True,
             initial_prompt=_STT_HINTS,
@@ -731,13 +919,13 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not voice_id.is_owner(audio):
+        if not owner_voice(audio):
             log.info("Ignored: not the owner's voice")
             return
         if _LEARN.search(text):
             open_hud()
         if self.app.mouth.echo(text):
-            log.info("Ignored: dhiyami's own voice")
+            log.info("Ignored: Dhiyami's own voice")
             return
         if _STOP.match(text):
             self.app.mouth.stop()
@@ -749,23 +937,35 @@ class Ears:
 
 # -- HUD window + floating widget ------------------------------------------------------------------
 
-EDGE = next(
-    (
-        p
-        for p in (
-            Path(os.environ.get("ProgramFiles(x86)", ""))
-            / "Microsoft/Edge/Application/msedge.exe",
-            Path(os.environ.get("ProgramFiles", ""))
-            / "Microsoft/Edge/Application/msedge.exe",
-        )
-        if p.is_file()
-    ),
-    None,
-)
+
+def _find_browser() -> Path | None:
+    """Edge on Windows, else the first Chromium-family browser on PATH."""
+    return next(
+        (
+            p
+            for p in (
+                Path(os.environ.get("ProgramFiles(x86)", ""))
+                / "Microsoft/Edge/Application/msedge.exe",
+                Path(os.environ.get("ProgramFiles", ""))
+                / "Microsoft/Edge/Application/msedge.exe",
+            )
+            if p.is_file()
+        ),
+        None,
+    ) or next(  # Linux: any Chromium-family browser can open the HUD as an app window
+        (Path(p) for n in LINUX_BROWSERS if not IS_WIN and (p := shutil.which(n))),
+        None,
+    )
+
+
+EDGE = _find_browser()
+_HUD_PROC: list[subprocess.Popen] = []  # Linux: the HUD's own browser instance
 
 
 def _hud_window() -> int:
-    """The open HUD app window (Edge, titled just "dhiyami"), or 0."""
+    """The open HUD app window (Edge, titled just "Dhiyami"), or 0."""
+    if not IS_WIN:
+        return 0
     from ctypes import wintypes
 
     user32, found = ctypes.windll.user32, []
@@ -774,7 +974,7 @@ def _hud_window() -> int:
         title, cls = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, title, 64)
         user32.GetClassNameW(hwnd, cls, 64)
-        if title.value == "dhiyami" and cls.value == "Chrome_WidgetWin_1":
+        if title.value == "Dhiyami" and cls.value == "Chrome_WidgetWin_1":
             found.append(hwnd)
         return True
 
@@ -783,49 +983,106 @@ def _hud_window() -> int:
     return found[0] if found else 0
 
 
+_HUD_LAUNCH_LOCK = threading.Lock()
+
+
+def _focus_hud() -> bool:
+    """Bring an existing HUD window to the front, returning True if one was found."""
+    hwnd = _hud_window()
+    if not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    # Windows only lets a background app raise a window right after a key press.
+    user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+    user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+    user32.SetForegroundWindow(hwnd)
+    return True
+
+
+def _acquire_hud_launch_guard() -> int | None:
+    """Acquire an in-process lock and Windows named mutex so only one HUD launch runs at once."""
+    if not _HUD_LAUNCH_LOCK.acquire(blocking=False):
+        return None
+    if sys.platform != "win32":
+        return 0
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = k32.CreateMutexW(None, False, "Local\\DhiyamiHudOpening")
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        if handle:
+            k32.CloseHandle(handle)
+        _HUD_LAUNCH_LOCK.release()
+        return None
+    return handle
+
+
+def _release_hud_launch_guard(handle: int) -> None:
+    try:
+        if sys.platform == "win32" and handle:
+            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
+    finally:
+        _HUD_LAUNCH_LOCK.release()
+
+
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
-    if hwnd := _hud_window():
-        user32 = ctypes.windll.user32
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        # Windows only lets a background app raise a window right after a key press.
-        user32.keybd_event(0x12, 0, 0, 0)  # Alt down
-        user32.keybd_event(0x12, 0, 2, 0)  # Alt up
-        user32.SetForegroundWindow(hwnd)
+    if _focus_hud():
+        return
+    # shortcut: Linux can't raise the open HUD (Wayland forbids it), so it just stays put.
+    if _HUD_PROC and _HUD_PROC[0].poll() is None:
+        return
+    guard = _acquire_hud_launch_guard()
+    if guard is None:
         return
 
     def go():
-        # Wait for dhiyami's own HUD. Another app (e.g. a different vite site) may hold
-        # the default port, so check the page itself, not just that the port is open.
-        url = HUD
-        for _ in range(120):
-            env = os.environ.get("DHIYAMI_HUD_PORT", "")
-            ports = [int(env)] if env.isdigit() else range(5173, 5183)
-            port = next((p for p in ports if _is_hud(p)), None)
-            if port:
-                url = (
-                    f"http://localhost:{port}/dhiyami?app=1"  # app=1: the page can float
-                )
-                break
-            time.sleep(1)
-        if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
-            subprocess.Popen(
-                [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
-                creationflags=NOWIN,
-            )
-        else:
-            webbrowser.open(url)
+        try:
+            # Wait for Dhiyami's own HUD. Another app (e.g. a different vite site) may hold
+            # the default port, so check the page itself, not just that the port is open.
+            url = HUD
+            for _ in range(120):
+                env = os.environ.get("DHIYAMI_HUD_PORT", "")
+                ports = [int(env)] if env.isdigit() else range(5173, 5183)
+                port = next((p for p in ports if _is_hud(p)), None)
+                if port:
+                    url = f"http://localhost:{port}/dhiyami?app=1"  # app=1: the page can float
+                    break
+                time.sleep(1)
+            if _focus_hud():
+                return
+            if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
+                args = [str(EDGE), f"--app={url}", "--window-size=1280,820"]
+                if not IS_WIN:  # own profile = own process, so we can tell it is open
+                    args.append(f"--user-data-dir={HOME_DIR / 'hud-browser'}")
+                _HUD_PROC[:] = [
+                    subprocess.Popen(args, creationflags=NOWIN)  # nosemgrep
+                ]
+            else:
+                webbrowser.open(url)
+            # Keep the guard briefly until Edge creates its window so rapid clicks don't duplicate it.
+            for _ in range(20):
+                if _hud_window():
+                    break
+                time.sleep(0.25)
+        finally:
+            _release_hud_launch_guard(guard)
 
-    threading.Thread(target=go, daemon=True, name="dhiyami-open-hud").start()
+    try:
+        threading.Thread(target=go, daemon=True, name="dhiyami-open-hud").start()
+    except BaseException:
+        _release_hud_launch_guard(guard)
+        raise
 
 
 _HUD_RECT: list[int] = []  # where the HUD window was before it floated
 
 
 def float_hud(on: bool) -> None:
-    """Vision mode while dhiyami works on the PC: shrink the HUD window to a small camera
+    """Vision mode while Dhiyami works on the PC: shrink the HUD window to a small camera
     that stays on top of every app (drag it by its title bar), then put it back."""
+    if not IS_WIN:  # shortcut: Wayland can't pin or move another app's window
+        return
     from ctypes import wintypes
 
     user32, hwnd = ctypes.windll.user32, _hud_window()
@@ -861,7 +1118,12 @@ def orb_frames(state: str, size: int):
     """The floating orb: loops rendered from the HUD's v3 neural orb (scripts/make_widget_orb.py)."""
     from PIL import Image, ImageOps, ImageSequence
 
-    look = {"follow": "hearing", "starting": "idle", "paused": "idle"}.get(state, state)
+    look = {
+        "follow": "hearing",
+        "starting": "idle",
+        "paused": "idle",
+        "failed": "error",
+    }.get(state, state)
     frames = []
     with Image.open(Path(__file__).with_name("widget_orb") / f"{look}.webp") as im:
         for f in ImageSequence.Iterator(im):
@@ -879,7 +1141,7 @@ def orb_frames(state: str, size: int):
 
 
 def widget_label_font(size: int) -> tuple[str, int, str]:
-    """Font for the "dhiyami" label under the orb, which is ``size`` pixels wide.
+    """Font for the "DHIYAMI" label under the orb, which is ``size`` pixels wide.
 
     ``size`` is already scaled to real pixels for the display DPI. Tk reads a
     positive font size as points and scales points by the DPI again, so the
@@ -890,9 +1152,9 @@ def widget_label_font(size: int) -> tuple[str, int, str]:
 
 
 class Widget:
-    """Small always-on-top orb: dim when idle, bright while you talk to dhiyami. Click = open dhiyami, drag = move."""
+    """Small always-on-top orb: dim when idle, bright while you talk to Dhiyami. Click = open Dhiyami, drag = move."""
 
-    KEY = "#010203"  # this colour is see-through on Windows
+    KEY = "#010203"  # this colour is see-through on Windows (a dark square on Linux)
     ALPHA = {
         "idle": 0.9,
         "follow": 1.0,
@@ -902,6 +1164,7 @@ class Widget:
         "paused": 0.55,
         "error": 0.9,
         "starting": 0.6,
+        "failed": 0.9,
     }
     ACTIVE = ("hearing", "thinking", "speaking", "follow")
     SIZE = 96
@@ -910,16 +1173,19 @@ class Widget:
         import tkinter as tk
 
         self.app = app
-        self.SIZE = round(
-            96 * ctypes.windll.user32.GetDpiForSystem() / 96
-        )  # same look at any display scale
         self.root = tk.Tk()
         self.root.withdraw()
+        dpi = (
+            ctypes.windll.user32.GetDpiForSystem()
+            if IS_WIN
+            else self.root.winfo_fpixels("1i")
+        )
+        self.SIZE = round(96 * dpi / 96)  # same look at any display scale
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
-        self.win.attributes(
-            "-topmost", True, "-transparentcolor", self.KEY, "-alpha", 0.4
-        )
+        self.win.attributes("-topmost", True, "-alpha", 0.4)
+        if IS_WIN:  # Tk has no see-through colour on X11
+            self.win.attributes("-transparentcolor", self.KEY)
         self.win.configure(bg=self.KEY)
         self.LABEL_H = round(self.SIZE * 0.3)
         self.canvas = tk.Canvas(
@@ -932,20 +1198,23 @@ class Widget:
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "dhiyami" under the orb — shadow first for legibility on any wallpaper.
+        # "DHIYAMI" under the orb — shadow first for legibility on any wallpaper.
         font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
         self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="dhiyami", fill="#1a0202", font=font
+            self.SIZE // 2 + 1, ty + 1, text="DHIYAMI", fill="#1a0202", font=font
         )
         self.canvas.create_text(
-            self.SIZE // 2, ty, text="dhiyami", fill="#ff3b2e", font=font
+            self.SIZE // 2, ty, text="DHIYAMI", fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
         # keep it on screen, counting every monitor (the virtual desktop)
-        m = ctypes.windll.user32.GetSystemMetrics
-        vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+        if IS_WIN:
+            m = ctypes.windll.user32.GetSystemMetrics
+            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+        else:  # the X screen already spans every monitor
+            vx, vy, vw, vh = 0, 0, sw, sh
         x, y = (
             min(max(vx, x), vx + vw - self.SIZE),
             min(max(vy, y), vy + vh - self.SIZE),
@@ -967,13 +1236,15 @@ class Widget:
                     "thinking",
                     "follow",
                     "error",
+                    "failed",
                 ):
                     self.pil[st] = orb_frames(st, self.SIZE)
             except Exception:
                 log.exception("Orb rendering failed")
 
         threading.Thread(target=render, daemon=True, name="dhiyami-orb").start()
-        self._pill_init(tk, sw)
+        if IS_WIN:  # Pilot (and its pill) is Windows-only for now
+            self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Dhiyami", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
@@ -1054,7 +1325,8 @@ class Widget:
         if self.app.done:
             self.root.destroy()
             return
-        self._pill_frame()
+        if IS_WIN:
+            self._pill_frame()
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
         if visible != self.shown:
@@ -1096,16 +1368,27 @@ class DhiyamiApp:
         "paused": (110, 110, 110),
         "error": (180, 0, 200),
         "starting": (110, 110, 110),
+        "failed": (180, 0, 200),
+    }
+    # One line per brain mode from /v1/dhiyami/brain, for the tray tooltip and menu. What
+    # "local" proves is who answers, not that nothing at all leaves: a vision question
+    # still posts its frame to a cloud key when one is set, so the words claim only this.
+    MODES = {
+        "local": "local (this PC answers)",
+        "hybrid": "hybrid (cloud, then local)",
+        "cloud": "cloud",
+        "none": "no brain (see desktop.log)",
     }
     TIPS = {
-        "idle": 'dhiyami: say "dhiyami"',
-        "follow": "dhiyami: listening for your follow-up",
-        "hearing": "dhiyami: hearing you",
-        "thinking": "dhiyami: thinking",
-        "speaking": "dhiyami: speaking",
-        "paused": "dhiyami: microphone off",
-        "error": "dhiyami: microphone problem (see desktop.log)",
-        "starting": "dhiyami: starting up",
+        "idle": 'Dhiyami: say "Dhiyami"',
+        "follow": "Dhiyami: listening for your follow-up",
+        "hearing": "Dhiyami: hearing you",
+        "thinking": "Dhiyami: thinking",
+        "speaking": "Dhiyami: speaking",
+        "paused": "Dhiyami: microphone off",
+        "error": "Dhiyami: microphone problem (see desktop.log)",
+        "starting": "Dhiyami: starting up",
+        "failed": "Dhiyami: couldn't start (see desktop.log)",
     }
 
     def __init__(self):
@@ -1119,6 +1402,8 @@ class DhiyamiApp:
         self.pilot_info = {"step": 0, "since": 0.0, "took": 0.0}
         self.conversing = False
         self.state = ""
+        self.mode = ""  # "local" / "hybrid" / "cloud" / "none", from the server
+        self.mode_checked = 0.0
         self.icon = None
         self.done = False
 
@@ -1137,14 +1422,35 @@ class DhiyamiApp:
         self.state = state
         report_state(state)
         self.icon.icon = self._image(self.COLORS[state])
-        self.icon.title = self.TIPS[state]
+        self._retitle()
+
+    def _retitle(self) -> None:
+        """The tooltip says both what it is doing and where the answers come from: the
+        second half is what tells a user with a dead key that the PC is answering."""
+        if self.icon is None:
+            return
+        tip = self.TIPS.get(self.state or "starting", "Dhiyami")
+        word = self.MODES.get(self.mode)
+        self.icon.title = f"{tip} · {word}" if word else tip
+
+    def _read_mode(self) -> None:
+        try:
+            d = httpx.get(f"{API}/v1/dhiyami/brain", timeout=5).json()
+        except Exception:
+            return
+        mode = d.get("mode") if isinstance(d, dict) else None
+        if mode in self.MODES and mode != self.mode:
+            self.mode = mode
+            self._retitle()
 
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
         vision = False
+        # one client: httpx.get sets up TLS each time, which cost 12% of a core while idle
+        client = httpx.Client()
         while True:
             try:
-                d = httpx.get(
+                d = client.get(
                     f"{API}/v1/dhiyami/events", params={"client": "desktop"}, timeout=5
                 ).json()
                 self.hud_listening = bool(d.get("hud_listening"))
@@ -1156,15 +1462,18 @@ class DhiyamiApp:
                 self.pilot_info = {
                     k: d.get(f"pilot_{k}") or 0 for k in ("step", "since", "took")
                 }
-                if d.get("restart_at", 0) > self.started:  # "dhiyami, restart yourself"
+                if d.get("restart_at", 0) > self.started:  # "Dhiyami, restart yourself"
                     self._restart()
+                if self.mode_checked < time.time() - 30:
+                    self.mode_checked = time.time()
+                    self._read_mode()
                 for ev in d.get("events", []):
                     if (
                         time.time() - ev.get("ts", 0) < 600
                     ):  # don't read out stale reminders
                         self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "dhiyami")
+                            self.icon.notify(ev["text"][:250], "Dhiyami")
             except Exception:
                 pass
             # the float and Pilot's pill follow quickly
@@ -1228,7 +1537,7 @@ class DhiyamiApp:
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("dhiyami")',
+                'Listening ("Dhiyami")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
@@ -1237,11 +1546,21 @@ class DhiyamiApp:
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
+            Item(
+                lambda _i: f"Brain: {self.MODES.get(self.mode, 'checking…')}",
+                lambda *_: None,
+                enabled=False,
+            ),
             Item("Microphone", pystray.Menu(*mics)),
             Item(
-                "Start with Windows",
+                "Start with Windows" if IS_WIN else "Start at login",
                 lambda *_: set_autostart(not autostart_on()),
                 checked=lambda _i: autostart_on(),
+            ),
+            Item(
+                "Start Ollama with Dhiyami",
+                lambda *_: self._toggle_ollama(),
+                checked=lambda _i: bool(self.s.get("ollama_autostart", False)),
             ),
             Item(
                 "Pilot mode (I drive the PC)",
@@ -1249,8 +1568,31 @@ class DhiyamiApp:
                 checked=lambda _i: bool(self.pilot),
             ),
             pystray.Menu.SEPARATOR,
+            Item(
+                "Support Dhiyami",
+                lambda *_: webbrowser.open(
+                    "https://github.com/codeWithNitish01/Dhiyami#support-dhiyami"
+                ),
+            ),
             Item("Quit Dhiyami", self.quit),
         )
+
+    def _toggle_ollama(self) -> None:
+        """Keep the local model's server running while Dhiyami runs.
+
+        Switching it on starts Ollama at once: a switch that says yes and then does
+        nothing until the next restart is a worse answer than no switch at all."""
+        self.s["ollama_autostart"] = not self.s.get("ollama_autostart", False)
+        save_settings(self.s)
+        if not self.s["ollama_autostart"]:
+            return
+        url = first_run.ollama_url()
+        if _ollama_answers(url):
+            self.notify(f"Ollama is already running at {url}.")
+            return
+        with open(HOME_DIR / "desktop-services.log", "ab") as out:
+            problem = ensure_ollama(url, True, out)
+        self.notify(problem or f"Starting Ollama at {url}.")
 
     def toggle_widget(self) -> None:
         self.s["widget"] = not self.s.get("widget", True)
@@ -1262,27 +1604,58 @@ class DhiyamiApp:
         self.done = True
         icon.stop()
 
+    def notify(self, text: str) -> None:
+        """A Windows notification from the tray icon (best effort)."""
+        try:
+            self.icon.notify(text, "Dhiyami")
+        except Exception:
+            log.debug("Notification failed", exc_info=True)
+
     def _boot(self) -> None:
         self.set_state("starting")
-        ensure_services()
+        try:
+            problems = ensure_services()
+        except Exception:
+            log.exception("Dhiyami couldn't start its services")
+            problems = ["Dhiyami couldn't start its services"]
+        if not _port_open(int(API.rsplit(":", 1)[1])):
+            # No brain to talk to: listening would only fail. Stay in the tray so the
+            # user sees the problem and can Quit; the details are in desktop.log.
+            log.error("Dhiyami isn't running: %s", "; ".join(problems) or "no server")
+            self.set_state("failed")
+            self.notify(
+                (problems[0] if problems else "The Dhiyami server isn't running")
+                + ". Details are in desktop.log."
+            )
+            return
+        if problems:
+            self.notify(". ".join(problems) + ".")
         # Online as soon as the brain answers; the voice models keep loading in the background.
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="dhiyami-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="dhiyami-ears").start()
-        self.mouth.say("dhiyami online.")
+        self.mouth.say("Dhiyami online.")
 
     def run(self) -> None:
         import pystray
 
+        # Linux: open Tk before the tray starts. Tk holds the GIL while it connects to X,
+        # and pystray grabs the whole X server for a moment: together they deadlock.
+        widget = None if IS_WIN else Widget(self)
         self.icon = pystray.Icon(
             "dhiyami",
             self._image(self.COLORS["starting"]),
-            "dhiyami: starting up",
+            "Dhiyami: starting up",
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="dhiyami-boot").start()
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
-        Widget(self).run()
+        (widget or Widget(self)).run()
+        if self.done:
+            # Daemon threads still hold native PortAudio/ctranslate2/COM state; Py_FinalizeEx
+            # crashes with 0xc0000374 on Windows, causing watchdog() to restart after Quit.
+            logging.shutdown()
+            os._exit(0)
 
 
 def watchdog() -> None:
@@ -1301,11 +1674,31 @@ def watchdog() -> None:
             return
         now = time.time()
         crashes = [t for t in crashes if now - t < 300] + [now]
-        log.error("dhiyami desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
+        log.error("Dhiyami desktop exited with code %#x; restarting", rc & 0xFFFFFFFF)
         if len(crashes) > 5:  # crashing over and over: stop instead of looping forever
-            log.error("dhiyami desktop keeps crashing; giving up")
+            log.error("Dhiyami desktop keeps crashing; giving up")
             return
         time.sleep(3)
+
+
+_LOCK: list = []  # Linux: the open lock file, held while the app runs
+
+
+def already_running() -> bool:
+    """True when another copy of the desktop app holds the lock."""
+    if IS_WIN:
+        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DhiyamiDesktop")
+        return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+    import fcntl
+
+    f = open(HOME_DIR / "desktop.lock", "w")  # noqa: SIM115 -- held until exit
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return True
+    _LOCK.append(f)
+    return False
 
 
 def main() -> None:
@@ -1320,8 +1713,7 @@ def main() -> None:
         watchdog()
         return
     # One copy only (a second one would answer every question twice).
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DhiyamiDesktop")
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+    if already_running():
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
             open_hud()
             time.sleep(3)
@@ -1335,18 +1727,18 @@ def main() -> None:
     try:
         DhiyamiApp().run()
     except Exception:
-        log.exception("dhiyami desktop crashed")
+        log.exception("Dhiyami desktop crashed")
         raise
 
 
 if __name__ == "__main__":
     if "--check" in sys.argv:  # quick self-check, no mic or tray
         assert (
-            _WAKE_PREFIX.sub("", "Hey dhiyami, what's the time?").strip()
+            _WAKE_PREFIX.sub("", "Hey Dhiyami, what's the time?").strip()
             == "what's the time?"
         )
         assert (
-            _WAKE_PREFIX.match(" He dhiyami")
+            _WAKE_PREFIX.match(" He Dhiyami")
             and _WAKE_PREFIX.match("Altron.")
             and not _WAKE_PREFIX.match("Ultraviolet light")
         )

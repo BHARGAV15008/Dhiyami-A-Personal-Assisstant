@@ -2,8 +2,8 @@
 
 Provides unified management for:
 - Live system & brain overview
-- Assistant specialist modes (`default`, `coder`, `aiml`, `cyber`, `research`)
-- Voice profile selection (`Urvashi`, `dhiyami`, `clean`)
+- Assistant modes (`default`, `coder`, `aiml`, `cyber`, `research`, `friend`, `girlfriend`, `romantic`)
+- Voice profile selection (female companions + natural lady/girl/man voices)
 - Full tool catalog (built-in + specialist + custom)
 - Custom tool CRUD + live test execution
 - Direct interactive runner for specialist Coder / AI-ML / Cybersecurity tools
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import platform
 import threading
 import time
@@ -36,7 +37,7 @@ _PREFS_LOCK = threading.Lock()
 MODES: dict[str, dict[str, str]] = {
     "default": {
         "id": "default",
-        "label": "Urvashi Concise",
+        "label": "Dhiyami Concise",
         "short": "Voice",
         "accent": "arc",
         "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail.",
@@ -93,6 +94,42 @@ MODES: dict[str, dict[str, str]] = {
             "Cross-check sources using web_search, arxiv_search, and hf_model_search. "
             "Structure findings concisely with key takeaways, trade-offs, open questions, and exact references. "
             "Ignore the 1-sentence brevity cap when technical detail helps."
+        ),
+    },
+    "friend": {
+        "id": "friend",
+        "label": "Best Friend",
+        "short": "Friend",
+        "accent": "emerald",
+        "description": "Warm, playful best-friend companion for casual chats, encouragement, and daily wins.",
+        "prompt": (
+            "ACTIVE COMPANION MODE: Best Friend. Speak like the user's trusted, witty, encouraging best friend. "
+            "Be casual, warm, upbeat, supportive, and natural with light playful banter. "
+            "Stay wholesome and conversational (1-3 sentences unless they ask for more)."
+        ),
+    },
+    "girlfriend": {
+        "id": "girlfriend",
+        "label": "Girlfriend",
+        "short": "GF",
+        "accent": "crimson",
+        "description": "Affectionate, sweet, caring girlfriend persona with warm check-ins and playful charm.",
+        "prompt": (
+            "ACTIVE COMPANION MODE: Affectionate Girlfriend. Speak in a warm, sweet, caring, playful, and genuinely supportive female partner persona "
+            "(wholesome PG-13 affection, loving check-ins, gentle teasing, emotionally present while staying grounded and respectful). "
+            "Keep replies natural and conversational unless they ask for more."
+        ),
+    },
+    "romantic": {
+        "id": "romantic",
+        "label": "Romantic Partner",
+        "short": "Romantic",
+        "accent": "violet",
+        "description": "Gentle, deeply attentive, romantic companion for cozy conversations and supportive warmth.",
+        "prompt": (
+            "ACTIVE COMPANION MODE: Romantic Partner. Speak with tender, poetic warmth, attentive affection, reassuring emotional depth, "
+            "and cozy supportive care (always wholesome PG-13 and respectful). "
+            "Keep replies natural and conversational unless they ask for more."
         ),
     },
 }
@@ -186,8 +223,21 @@ def _prefs_path() -> Path:
     return get_config_dir() / "ops_prefs.json"
 
 
+def _default_voice_profile() -> str:
+    """Female companion voice by default; override with DHIYAMI_DEFAULT_VOICE_PROFILE."""
+    chosen = (os.environ.get("DHIYAMI_DEFAULT_VOICE_PROFILE") or "aria").strip()
+    return chosen if chosen in VOICE_PROFILES else "aria"
+
+
+def _valid_voice_profile(value: Any) -> bool:
+    """Built-in profiles plus the custom Internet ID and user-cloned voices."""
+    vp = str(value or "").strip()
+    return vp in VOICE_PROFILES or vp == "custom" or vp.startswith("clone:")
+
+
 def load_prefs() -> dict[str, Any]:
-    defaults = {"mode": "default", "voice_profile": "Urvashi", "sound_cues": True}
+    default_voice = _default_voice_profile()
+    defaults = {"mode": "default", "voice_profile": default_voice, "sound_cues": True}
     path = _prefs_path()
     with _PREFS_LOCK:
         if not path.exists():
@@ -198,8 +248,8 @@ def load_prefs() -> dict[str, Any]:
                 merged = {**defaults, **data}
                 if merged["mode"] not in MODES:
                     merged["mode"] = "default"
-                if merged["voice_profile"] not in VOICE_PROFILES:
-                    merged["voice_profile"] = "Urvashi"
+                if not _valid_voice_profile(merged.get("voice_profile")):
+                    merged["voice_profile"] = default_voice
                 return merged
         except (OSError, ValueError):
             pass
@@ -210,8 +260,8 @@ def save_prefs(updates: dict[str, Any]) -> dict[str, Any]:
     current = load_prefs()
     if "mode" in updates and updates["mode"] in MODES:
         current["mode"] = updates["mode"]
-    if "voice_profile" in updates and updates["voice_profile"] in VOICE_PROFILES:
-        current["voice_profile"] = updates["voice_profile"]
+    if "voice_profile" in updates and _valid_voice_profile(updates["voice_profile"]):
+        current["voice_profile"] = str(updates["voice_profile"]).strip()
     if "sound_cues" in updates:
         current["sound_cues"] = bool(updates["sound_cues"])
     path = _prefs_path()
@@ -428,7 +478,7 @@ def ops_set_mode(req: _ModeUpdate, request: Request) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=f"Unknown mode: {req.mode}")
         updates["mode"] = req.mode
     if req.voice_profile is not None:
-        if req.voice_profile not in VOICE_PROFILES:
+        if not _valid_voice_profile(req.voice_profile):
             raise HTTPException(status_code=400, detail=f"Unknown voice profile: {req.voice_profile}")
         updates["voice_profile"] = req.voice_profile
     if req.sound_cues is not None:
