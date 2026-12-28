@@ -1,0 +1,6 @@
+{
+  "name": "Dhiyami",
+  "description": "Adaptive multi-agent AI workspace guided by wisdom, with custom tool integrations, multilingual voice interaction, multi-step workflows, task scheduling, safety approvals, and execution logs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

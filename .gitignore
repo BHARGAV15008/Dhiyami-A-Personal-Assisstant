@@ -1,0 +1,115 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state.yml
+.yarn/install-state.gz
+
+# Build outputs & caches
+build/
+dist/
+out/
+coverage/
+.vite/
+.cache/
+.turbo/
+*.tsbuildinfo
+server.js
+
+# Secrets, environment files & credentials (never commit these!)
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.secret
+*secrets.json
+*credentials.json
+service-account*.json
+firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+id_rsa*
+id_ed25519*
+*.htpasswd
+.npmrc
+.pypirc
+.netrc
+
+# Runtime data, backups, databases & project state (may contain private info)
+data/
+backups/
+*.bak
+*.tmp
+*.swp
+*.swo
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db
+*.db-journal
+*.dump
+*.sql.gz
+dhiyami-store*.json
+dhiyami-backup*.json
+*.pcap
+*.pcapng
+*.har
+
+# Local config & pairing files
+.dhiyami/
+pc-bridge-token*
+*.token
+*.local
+
+# Logs & diagnostics
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Automated browser / test artifacts & temporary recordings
+.playwright-cli/
+playwright-report/
+test-results/
+tmp/
+temp/
+
+# Python companion bridge caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# IDE, editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# AI Studio / platform local workspace state
+.aistudio/
