@@ -21,13 +21,16 @@ SAFE_ROOTS = (
     Path("/tmp").resolve(),
 )
 
+DEFAULT_WORKSPACE_ROOT = Path(
+    os.environ.get("DHIYAMI_WORKSPACE_ROOT") or Path.home()
+).resolve()
+
 PROTECTED_EXACT = {
     Path("/").resolve(),
     Path("/home").resolve(),
     Path.home().resolve(),
     Path("/run/media").resolve(),
-    Path("/run/media/technog").resolve(),
-    Path("/run/media/technog/Practices").resolve(),
+    DEFAULT_WORKSPACE_ROOT,
 }
 
 CRITICAL_PROC_NAMES = {
@@ -80,7 +83,7 @@ def _categorize(name: str, is_dir: bool) -> str:
 
 
 def scan_directory(path_str: str | None = None, show_hidden: bool = False, max_entries: int = 160) -> dict[str, Any]:
-    target = _safe_resolve(path_str or "/run/media/technog/Practices")
+    target = _safe_resolve(path_str or str(DEFAULT_WORKSPACE_ROOT))
     if target.is_file():
         target = target.parent
 

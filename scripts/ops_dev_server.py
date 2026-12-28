@@ -1318,7 +1318,7 @@ def _synthesize_edge_neural_mp3(text: str, profile_id: str = "aria") -> bytes | 
         return None
 
 
-def _synthesize_espeak_wav(text: str, profile_id: str = "Urvashi") -> bytes | None:
+def _synthesize_espeak_wav(text: str, profile_id: str = "aria") -> bytes | None:
     """Offline fallback synthesizer when neural Edge-TTS is unavailable."""
     if not shutil.which("espeak-ng"):
         return None
@@ -1428,7 +1428,7 @@ def _parse_multipart_parts(raw_body: bytes, content_type: str) -> list[tuple[str
 
 
 MODES = [
-    {"id": "default", "label": "Urvashi Concise", "short": "Voice", "accent": "arc", "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail."},
+    {"id": "default", "label": "Dhiyami Concise", "short": "Voice", "accent": "arc", "description": "Fast, sharp voice-first assistant — 1-2 crisp sentences unless you ask for detail."},
     {"id": "coder", "label": "Principal Engineer", "short": "Coder", "accent": "neon", "description": "Deep software engineering mode: architecture, debugging, refactoring, tests, and clean code."},
     {"id": "aiml", "label": "AI / ML Researcher", "short": "AI / ML", "accent": "violet", "description": "Research scientist mode: papers, architectures, training math, VRAM/FLOPs, evals, and SOTA comparisons."},
     {"id": "cyber", "label": "Cybersecurity Analyst", "short": "Cyber", "accent": "emerald", "description": "Defensive & authorized security mode: SAST audits, CVE analysis, local net monitor, and OWASP LLM defense."},
@@ -2166,7 +2166,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # --- PC Filesystem, Windows, Displays & Health ---
         if path == "/v1/ops/pc-scan":
-            target = (qs.get("path") or ["/run/media/technog/Practices"])[0]
+            target = (qs.get("path") or [""])[0]
             hidden = (qs.get("hidden") or ["false"])[0].lower() == "true"
             try:
                 return self._json(pc_manager_helper.scan_directory(target, show_hidden=hidden))
@@ -2222,7 +2222,7 @@ class Handler(BaseHTTPRequestHandler):
                 "enrolled": st.get("voiceEnrolled", False),
                 "enrolledAt": st.get("voiceEnrolledAt"),
                 "lines": st.get("lines") or biometric_auth_helper.VOICE_LINES,
-                "profile": _load_prefs().get("voice_profile", "Urvashi"),
+                "profile": _load_prefs().get("voice_profile", "aria"),
                 "authMode": st.get("authMode", "off"),
                 "authorized": st.get("authorized", True),
             })
