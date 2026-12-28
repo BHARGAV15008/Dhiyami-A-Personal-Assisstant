@@ -47,7 +47,7 @@ RUN pip install --no-cache-dir uv && \
 COPY src/ src/
 COPY rust/ rust/
 COPY scripts/install scripts/install
-COPY configs/ configs/
+COPY configs/dhiyami/examples configs/dhiyami/examples
 
 # Copy built frontend into the server static directory
 COPY --from=frontend /src/dhiyami/server/static src/dhiyami/server/static/

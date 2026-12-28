@@ -20,7 +20,9 @@
          dhiyami-rust extension is compiled from source in step 6.
       6. Run `uv sync --extra desktop --group desktop-native` so the FastAPI
          server, speech backend, and native extension are importable.
-      7. Optionally register the scheduled-task service (see
+      7. Add Dhiyami to the Desktop and the Start Menu (the launcher writes
+         them, so the shortcut matches how the app is actually started).
+      8. Optionally register the scheduled-task service (see
          deploy/windows/dhiyami-service.ps1).
 
     Usage:
@@ -295,7 +297,11 @@ if (Test-Path (Join-Path $srcDir '.git')) {
     Write-Info "Cloning $repoUrl..."
     # Preserve history without partial-clone lazy fetches from local sources,
     # which may themselves be shallow. Remote sources can omit old blobs.
-    if ($repoUrl -like 'file://*' -or (Test-Path -LiteralPath $repoUrl -ErrorAction SilentlyContinue)) {
+    if ($repoUrl -like 'file://*') {
+        $clonePath = ([uri]$repoUrl).LocalPath
+        if ($clonePath -match '^/[A-Za-z]:/') { $clonePath = $clonePath.Substring(1) }
+        & $gitExe clone $clonePath $srcDir
+    } elseif (Test-Path -LiteralPath $repoUrl -ErrorAction SilentlyContinue) {
         & $gitExe clone $repoUrl $srcDir
     } else {
         & $gitExe clone --filter=blob:none $repoUrl $srcDir
@@ -520,6 +526,37 @@ if (-not $pathOnUser) {
     $pathNeedsRefresh = $true
 }
 Write-Ok "dhiyami shim installed at $shimPath"
+
+# ---------------------------------------------------------------------------
+# 9b. Desktop and Start Menu shortcuts
+# ---------------------------------------------------------------------------
+
+# The launcher itself writes them (`dhiyami.launcher --shortcut`) through
+# IShellLinkW and IPersistFile called with ctypes, so the .lnk format lives in
+# one tested place, no extra package (comtypes, pywin32) has to be installed for
+# it, and it asks Windows where the Desktop really is instead of assuming
+# %USERPROFILE%\Desktop (OneDrive moves it). A shortcut is convenience, not the
+# install: if it can't be written the user is told how to do it later and the
+# install still succeeds.
+$srcPython = Join-Path $srcDir '.venv\Scripts\python.exe'
+if (Test-Path $srcPython) {
+    Write-Info "Adding Dhiyami to the Desktop and the Start Menu..."
+    Push-Location $srcDir
+    try {
+        & $srcPython -m dhiyami.launcher --shortcut
+        $shortcutOk = ($LASTEXITCODE -eq 0)
+    } finally {
+        Pop-Location
+    }
+    if ($shortcutOk) {
+        Write-Ok "Shortcuts added (Desktop and Start Menu)"
+    } else {
+        Write-Warn2 "Couldn't add the shortcuts; add them later with:"
+        Write-Warn2 "  cd `"$srcDir`"; .venv\Scripts\python.exe -m dhiyami.launcher --shortcut"
+    }
+} else {
+    Write-Warn2 "No virtual environment at $srcPython - skipping the shortcuts."
+}
 
 # ---------------------------------------------------------------------------
 # 10. Optional: register the scheduled-task service
