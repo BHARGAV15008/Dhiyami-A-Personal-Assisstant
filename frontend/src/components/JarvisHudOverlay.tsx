@@ -6,6 +6,7 @@ import {
   BrainCircuit,
   Code2,
   Heart,
+  HeartHandshake,
   LayoutDashboard,
   Mic,
   ShieldCheck,
@@ -31,11 +32,14 @@ const MODE_OPTIONS: Array<{
   icon: typeof Bot;
   color: string;
 }> = [
-    { id: 'default', label: 'Urvashi', icon: Sparkles, color: '#3ee6ff' },
+    { id: 'default', label: 'Dhiyami', icon: Sparkles, color: '#3ee6ff' },
     { id: 'coder', label: 'Coder', icon: Code2, color: '#2f9bff' },
     { id: 'aiml', label: 'AI / ML', icon: BrainCircuit, color: '#b388ff' },
     { id: 'cyber', label: 'Cyber', icon: ShieldCheck, color: '#3dffa8' },
     { id: 'research', label: 'Research', icon: Activity, color: '#ffc247' },
+    { id: 'friend', label: 'Friend', icon: Smile, color: '#3dffa8' },
+    { id: 'girlfriend', label: 'Girlfriend', icon: Heart, color: '#ff6b9d' },
+    { id: 'romantic', label: 'Romantic', icon: HeartHandshake, color: '#c084fc' },
   ];
 
 /**

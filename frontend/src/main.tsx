@@ -7,7 +7,10 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { initApiBase } from './lib/api';
 import { onPhone } from './lib/phone';
 import { initAnalytics } from './lib/analytics';
+import { installConsoleCapture } from './lib/errorReport';
 import './index.css';
+
+installConsoleCapture();
 
 const App = lazy(() => import('./App'));
 const DhiyamiPage = lazy(() => import('./pages/DhiyamiPage').then((m) => ({ default: m.DhiyamiPage })));

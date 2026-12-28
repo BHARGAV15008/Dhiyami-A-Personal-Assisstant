@@ -1,6 +1,8 @@
-import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
+import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { Routes, Route } from 'react-router';
 import { Layout } from './components/Layout';
+import { lazyPage } from './components/lazyPage';
+import { DhiyamiPage } from './pages/DhiyamiPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
@@ -11,21 +13,19 @@ import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
 
-// Lazy-load page routes for faster initial boot across desktop and mobile
-const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
-const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const GetStartedPage = lazy(() => import('./pages/GetStartedPage').then((m) => ({ default: m.GetStartedPage })));
-const AgentsPage = lazy(() => import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })));
-const DataSourcesPage = lazy(() => import('./pages/DataSourcesPage').then((m) => ({ default: m.DataSourcesPage })));
-const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
-const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })));
-const UnifiedStudioPage = lazy(() => import('./pages/UnifiedStudioPage').then((m) => ({ default: m.UnifiedStudioPage })));
-const GesturesPage = lazy(() => import('./pages/GesturesPage').then((m) => ({ default: m.GesturesPage })));
-const BiometricAuthPage = lazy(() => import('./pages/BiometricAuthPage'));
-const HandBackgroundPage = lazy(() => import('./pages/HandBackgroundPage').then((m) => ({ default: m.HandBackgroundPage })));
-const DhiyamiPage = lazy(() => import('./pages/DhiyamiPage').then((m) => ({ default: m.DhiyamiPage })));
-
+// Loaded when first opened. DhiyamiPage isn't: it is the window people start in, and the phone app.
+const ChatPage = lazyPage(() => import('./pages/ChatPage').then((m) => m.ChatPage));
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage').then((m) => m.DashboardPage));
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage').then((m) => m.SettingsPage));
+const GetStartedPage = lazyPage(() => import('./pages/GetStartedPage').then((m) => m.GetStartedPage));
+const AgentsPage = lazyPage(() => import('./pages/AgentsPage').then((m) => m.AgentsPage));
+const DataSourcesPage = lazyPage(() => import('./pages/DataSourcesPage').then((m) => m.DataSourcesPage));
+const LogsPage = lazyPage(() => import('./pages/LogsPage').then((m) => m.LogsPage));
+const OperationsPage = lazyPage(() => import('./pages/OperationsPage').then((m) => m.OperationsPage));
+const UnifiedStudioPage = lazyPage(() => import('./pages/UnifiedStudioPage').then((m) => m.UnifiedStudioPage));
+const GesturesPage = lazyPage(() => import('./pages/GesturesPage').then((m) => m.GesturesPage));
+const BiometricAuthPage = lazyPage(() => import('./pages/BiometricAuthPage').then((m) => m.default));
+const HandBackgroundPage = lazyPage(() => import('./pages/HandBackgroundPage').then((m) => m.HandBackgroundPage));
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {

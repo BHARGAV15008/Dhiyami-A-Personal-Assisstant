@@ -1,6 +1,7 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
+import { getPhonePairKey } from './vault';
 
 // ---------------------------------------------------------------------------
 // Supabase config
@@ -120,12 +121,8 @@ export const authHeaders = (
     typeof localStorage !== 'undefined' ? localStorage.getItem('dhiyami.owner') : '';
   if (owner) h['X-Dhiyami-Owner'] = owner;
   // Phone link (Android app only): lets the paired phone reach the PC (lib/phone.ts).
-  try {
-    const phone = JSON.parse(localStorage.getItem('dhiyami.phone') || '{}').key;
-    if (phone) h['X-Dhiyami-Phone'] = phone;
-  } catch {
-    /* no link saved */
-  }
+  const phone = getPhonePairKey();
+  if (phone) h['X-Dhiyami-Phone'] = phone;
   return h;
 };
 
@@ -297,6 +294,18 @@ export async function fetchServerInfo(): Promise<ServerInfo> {
   const res = await apiFetch(`/v1/info`);
   if (!res.ok) throw new Error(`Failed to fetch server info: ${res.status}`);
   return res.json();
+}
+
+/** The active brain + local model wiring, for an error report's Diagnostics section. */
+export async function fetchDhiyamiDiagnostics(): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await apiFetch('/v1/dhiyami/diagnostics');
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null; // a report must never fail because the diagnostics call did
+  }
 }
 
 export async function checkHealth(): Promise<boolean> {

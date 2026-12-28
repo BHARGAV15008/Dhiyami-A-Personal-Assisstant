@@ -22,25 +22,21 @@ const SKILLS: Array<[string, string, string]> = [
   ['Your voice', 'Answers your voice in standby or continuous conversation mode', '“Dhiyami, learn my voice” · “forget my voice”'],
 ];
 
-function loadVoice(
-  onData: (v: NonNullable<Voice>) => void,
-  onError: (msg: string) => void,
-  retryMs = 2000,
-) {
-  let gone = false;
+/** Asks the server for the voice state until it answers: the window can open before the
+ *  server does (#219). Each failure is reported. Returns a function that stops asking. */
+export function loadVoice(onOk: (v: NonNullable<Voice>) => void, onErr: (why: string) => void, retryMs = 2000) {
   let timer = 0;
+  let gone = false;
   const load = () =>
     fetch('/v1/dhiyami/voice', { headers: authHeaders() })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      .then(async (r) => {
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `error ${r.status}`);
         return r.json();
       })
-      .then((d) => {
-        if (!gone && d) onData(d);
-      })
-      .catch((e: unknown) => {
+      .then((v) => !gone && onOk(v))
+      .catch((e) => {
         if (gone) return;
-        onError(e instanceof Error ? e.message : 'Unable to reach voice server');
+        onErr((e as Error).message);
         timer = window.setTimeout(load, retryMs);
       });
   void load();
@@ -79,7 +75,7 @@ export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => 
             <h2>Talking to me</h2>
             <ul>
               <li>Start with <b>“Dhiyami”</b>, then ask. For a minute after I answer, just keep talking.</li>
-              <li>Press <kbd>Space</kbd> or click the orb to turn listening on and off.</li>
+              <li>Press <kbd>Space</kbd>, click the orb, or toggle <b>Hands-free</b> to listen without pressing a button.</li>
               <li>Talk over me, or say <b>“stop”</b>, to cut me off.</li>
               <li>Prefer typing? Use the box at the bottom.</li>
               <li>Anything that sends, deletes, pays or posts waits for your <b>“yes”</b>.</li>
@@ -120,7 +116,7 @@ export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => 
               <li>“Dhiyami, system check please.”</li>
               <li>“Dhiyami, remind me in ten minutes to stretch.”</li>
             </ul>
-            <p>Press <kbd>Space</kbd> to start listening.</p>
+            <p>Press <kbd>Space</kbd> or turn on <b>Hands-free</b> below the orb to start listening.</p>
           </>
         )}
         <footer className="jv-tour-foot">
@@ -133,6 +129,44 @@ export function DhiyamiTour({ start, onClose }: { start: number; onClose: () => 
         </footer>
       </section>
     </div>
+  );
+}
+
+/** The read-aloud lines and a record button each. While the server has not answered
+ *  yet, say so: three bare "…" boxes read as broken setup (issue #219). */
+export function VoiceLines({
+  lines, loadErr, clips, rec, secs, onRecord,
+}: {
+  lines: string[]; loadErr: string; clips: (Clip | null)[]; rec: number | null;
+  secs: number; onRecord: (i: number) => void;
+}) {
+  if (!lines.length) {
+    return (
+      <p className="jv-voice-wait" role="status">
+        {loadErr
+          ? `I can't reach my server yet (${loadErr}), so the sentences aren't here. Trying again every 2 seconds.`
+          : 'Fetching the sentences to read…'}
+      </p>
+    );
+  }
+  const next = clips.findIndex((c) => !c);
+  return (
+    <ol className="jv-voice">
+      {lines.map((line, i) => (
+        <li key={i} className={rec === i ? 'rec' : clips[i] ? 'ok' : i === next ? 'next' : ''}>
+          <span className="jv-voice-line">“{line}”</span>
+          <button
+            className="jv-icon"
+            onClick={() => onRecord(i)}
+            disabled={rec !== null && rec !== i}
+            aria-label={rec === i ? 'Stop recording' : clips[i] ? 'Record again' : 'Record'}
+          >
+            {rec === i ? <Square size={16} /> : clips[i] ? <Check size={16} /> : <Mic size={16} />}
+          </button>
+          {rec === i && <small className="jv-voice-rec">● Recording {secs.toFixed(1)} s · click to stop</small>}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -213,35 +247,27 @@ function VoiceSetup({ voice, setVoice, loadErr }: { voice: Voice; setVoice: (v: 
           ? 'I already know your voice. Record again to replace it.'
           : 'Read each sentence out loud in your normal voice. I use them to tell you apart from my own voice, videos and other people.'}
       </p>
-      {!lines.length ? (
-        <p className="jv-voice-status" role="status">
-          {loadErr ? `Fetching the sentences to read… (${loadErr}. Trying again every 2 seconds.)` : 'Fetching the sentences to read…'}
-        </p>
-      ) : (
-        <ol className="jv-voice">
-          {lines.map((line, i) => (
-            <li key={i} className={rec === i ? 'rec' : clips[i] ? 'ok' : i === next ? 'next' : ''}>
-              <span className="jv-voice-line">“{line}”</span>
-              <button
-                className="jv-icon"
-                onClick={() => void record(i)}
-                disabled={rec !== null && rec !== i}
-                aria-label={rec === i ? 'Stop recording' : clips[i] ? 'Record again' : 'Record'}
-              >
-                {rec === i ? <Square size={16} /> : clips[i] ? <Check size={16} /> : <Mic size={16} />}
-              </button>
-              {rec === i && <small className="jv-voice-rec">● Recording {secs.toFixed(1)} s · click to stop</small>}
-            </li>
-          ))}
-        </ol>
-      )}
+      <VoiceLines
+        lines={lines}
+        loadErr={loadErr}
+        clips={clips}
+        rec={rec}
+        secs={secs}
+        onRecord={(i) => void record(i)}
+      />
       <div className="jv-voice-actions">
-        <button className="jv-reset jv-go" onClick={() => void save()} disabled={!lines.length || next !== -1 || rec !== null}>
+        <button
+          className="jv-reset jv-go"
+          onClick={() => void save()}
+          disabled={!lines.length || next !== -1 || rec !== null}
+        >
           Save as my voice
         </button>
         {enrolled && <button className="jv-reset" onClick={() => void forget()}>Reset my voice</button>}
       </div>
-      <p className="jv-voice-status" role="status">{status}</p>
+      <p className="jv-voice-status" role="status">
+        {status}
+      </p>
     </>
   );
 }

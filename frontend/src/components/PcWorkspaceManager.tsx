@@ -151,8 +151,8 @@ function fmtBytes(b: number): string {
 }
 
 export function PcWorkspaceManager({ onDigitalised }: { onDigitalised?: () => void }) {
-  const [curPath, setCurPath] = useState<string>('/run/media/technog/Practices');
-  const [pathInput, setPathInput] = useState<string>('/run/media/technog/Practices');
+  const [curPath, setCurPath] = useState<string>('~');
+  const [pathInput, setPathInput] = useState<string>('~');
   const [showHidden, setShowHidden] = useState<boolean>(false);
   const [dirData, setDirData] = useState<ScanDirResponse | null>(null);
   const [dirError, setDirError] = useState<string | null>(null);
@@ -508,9 +508,9 @@ export function PcWorkspaceManager({ onDigitalised }: { onDigitalised?: () => vo
         <div className="flex flex-wrap items-center gap-2">
           {[
             ['Home (~)', '~'],
-            ['Practices', '/run/media/technog/Practices'],
-            ['Dhiyami', '/run/media/technog/Practices/Dhiyami'],
-            ['Assistant', '/run/media/technog/Practices/Dhiyami/Assistant'],
+            ['Documents', '~/Documents'],
+            ['Projects', '~/Projects'],
+            ['Downloads', '~/Downloads'],
             ['/tmp', '/tmp'],
           ].map(([label, p]) => (
             <button

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router';
-import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff, Wrench, AudioLines, BrainCircuit, ShieldCheck, Code2, Sparkles } from 'lucide-react';
+import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff, Wrench, AudioLines, BrainCircuit, ShieldCheck, Code2, Sparkles, Smile, Heart, HeartHandshake } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import { opsApi, type AssistantModeId } from '../lib/opsApi';
 import { toast } from 'sonner';
@@ -352,10 +352,13 @@ export function CommandPalette() {
           <span className="h-3 w-px mx-0.5" style={{ background: 'var(--color-border)' }} />
           {(
             [
-              ['default', 'Urvashi', Sparkles],
+              ['default', 'Dhiyami', Sparkles],
               ['coder', 'Coder', Code2],
               ['aiml', 'AI/ML', BrainCircuit],
               ['cyber', 'Cyber', ShieldCheck],
+              ['friend', 'Friend', Smile],
+              ['girlfriend', 'Girlfriend', Heart],
+              ['romantic', 'Romantic', HeartHandshake],
             ] as Array<[AssistantModeId, string, typeof Sparkles]>
           ).map(([id, label, Icon]) => (
             <button

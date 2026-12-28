@@ -1,22 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ChevronDown, Crosshair, Eye, Hand, History, Maximize2, Mic, MicOff, Network, Send, Settings2, ShieldAlert, ShieldCheck, Square, X } from 'lucide-react';
-import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
+import { ChevronDown, Crosshair, Eye, Hand, History, LayoutGrid, Maximize2, Mic, MicOff, Network, Send, Settings2, ShieldAlert, ShieldCheck, Square, X } from 'lucide-react';
+import { authHeaders, fetchDhiyamiDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { fetchBiometricStatus, type BiometricAuthStatus } from '../lib/faceAuth';
-import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
+import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
-import { isBargeIn, isPastEcho } from '../lib/echo';
+import { isHindi, replyIn } from '../lib/language';
+import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
+import { afterReply, backoff, BANNER, isDown, type Refusal } from '../lib/refusal';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
+import { monthStats } from '../lib/supportStats';
+import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { DhiyamiTour, VOICE } from '../components/DhiyamiTour';
 import { DhiyamiBrandLogo } from '../components/DhiyamiBrandLogo';
+import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
+import { notesSeen, unseenNotes, type Notes } from '../lib/releaseNotes';
+import { PhoneSettings, pageBefore, WhatsNew, type SettingsPage } from '../components/PhoneSettings';
+import { UpdateSheet, useUpdate } from '../components/PhoneUpdate';
+import { LinkQr, PhoneScan } from '../components/PhoneLink';
+import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
+import { Tip } from '../components/Tip';
+import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
+import { hydrateVault } from '../lib/vault';
+import { parseCommand, runCommand } from '../lib/commands';
+import { routineCommand } from '../lib/routines';
+import { fly, pilotState } from '../lib/pilot';
+import { lessons, parseTask, runTask } from '../lib/teach';
+import { facts, HANDS_NOTE, HANDS_SAID, memoryCommand, memoryNote, recitesHands } from '../lib/skills';
+import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { HandGestureController } from '../components/HandGestureController';
 import { AudioClapDetector } from '../lib/audioClap';
-import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { playCue } from '../lib/jarvisCues';
 import { opsApi, type AssistantModeId, type ClonedVoiceMeta, type VoiceProfileId } from '../lib/opsApi';
 import { VoiceStudioModal } from '../components/VoiceStudioModal';
@@ -29,6 +48,8 @@ import {
 } from '../components/JarvisHudOverlay';
 import { scannerModeForTool, type ScannerMode } from '../components/TaskScanner3D';
 import { OrbitalRingOverlay } from '../components/OrbitalRingOverlay';
+import { ErrorReportPanel } from '../components/ErrorReportPanel';
+import type { ErrorReportInput } from '../lib/errorReport';
 
 /**
  * Dhiyami voice mode — a holographic HUD around a reactive core.
@@ -36,6 +57,12 @@ import { OrbitalRingOverlay } from '../components/OrbitalRingOverlay';
  * Rings are SVG rotated by CSS (GPU, crisp at any DPI); the core is the v3
  * neural orb (WebGL, lib/neuralOrb.ts), with the classic canvas web as fallback.
  */
+
+const REPO = 'github.com/codeWithNitish01/Dhiyami';
+// Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
+const UPI = 'dhiyami@ybl';
+const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
+const CUPS = ['coffee', 'chai', 'tea', 'café', 'Kaffee', 'té', 'चाय']; // one cup, every language
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
 type Look = 'orb' | 'humanoid';
@@ -65,10 +92,13 @@ const KOKORO_VOICES = [
   ['af_bella', 'Bella — American female'],
 ] as const;
 
-type Settings = {
+/** "bm_george": the second letter says male or female. Android's own voice follows it. */
+const isMaleVoice = (id: string) => id[1] === 'm';
+
+export type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
   engine: 'dhiyami' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -77,10 +107,12 @@ type Settings = {
   replyStyle: 'short' | 'detailed';
   callMe: string;
   creator: string; // used only on this PC, never sent to the cloud model
+  autoListen: boolean; // start listening automatically without pressing Space
   wakeWord: boolean;
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
-  bargeIn: boolean; // talking while dhiyami speaks interrupts it
+  bargeIn: boolean; // talking while Dhiyami speaks interrupts it
+  look: Look; // phone: what Dhiyami opens with; by voice or the button it changes until you close it
   orb: 'neural' | 'classic'; // neural = v3 particle orb (WebGL), classic = filament web
 };
 
@@ -96,10 +128,12 @@ const DEFAULTS: Settings = {
   replyStyle: 'short',
   callMe: 'sir',
   creator: '',
+  autoListen: false,
   wakeWord: false,
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
+  look: 'orb',
   orb: 'neural',
 };
 
@@ -113,7 +147,6 @@ const NEW_CHAT = /^\W*(dhiyami\W+)?(start (a )?)?(new|fresh) (conversation|chat)
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while dhiyami talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
-const STOP_WORDS = /^\s*(ok(ay)?\s+)?((Urvashi|dhiyami)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,](?:please)?[\s.!]*$/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
@@ -138,19 +171,24 @@ function loadSettings(): Settings {
     if (saved.dhiyami !== 2) Object.assign(saved, { dhiyami: 2, engine: 'dhiyami', accent: 'dhiyami' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
+    // Phone, once: everyone starts with the neural orb, then chooses their own default in Settings.
+    if (onPhone() && !saved.look) Object.assign(saved, { look: 'orb', orb: 'neural' });
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
   }
 }
 
-function systemPrompt(s: Settings, mode: AssistantModeId = 'default', adhd = false, customPersona = ''): string {
+/** brief: for Gemma on the phone, which reads its rules slowly and has no PC setup to explain. */
+function systemPrompt(s: Settings, mode: AssistantModeId = 'default', adhd = false, customPersona = '', brief = false): string {
   const length =
     s.replyStyle === 'short' || adhd
       ? 'Reply in one to three crisp spoken sentences (high focus, no walls of text).'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const language =
-    s.lang === 'hi-IN'
+    s.lang === 'pt-BR'
+      ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
+      : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
       : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
       'Reply in English. If the user speaks any language (Hindi, Hinglish, Marathi, Gujarati, Spanish, etc.), reply naturally in that same language (for Hindi use simple Devanagari script with English tech words in Latin letters).';
@@ -163,6 +201,14 @@ function systemPrompt(s: Settings, mode: AssistantModeId = 'default', adhd = fal
         : mode === 'romantic'
           ? 'Your name is dhiyami: you are speaking out loud as the user’s tender, poetic, reassuring romantic partner—warm, devoted, attentive, and uplifting while staying wholesome and PG-13. '
           : 'Your name is dhiyami: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ';
+  if (brief)
+    return (
+      'You are Dhiyami, a calm, precise personal AI assistant speaking out loud. ' +
+      'Asked who you are or who made you, say exactly: I am Dhiyami, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
+      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
+      `It is ${new Date().toLocaleString()}.`
+    );
   return (
     personaLead +
     'If the user asks in ANY language to behave, act, or talk like someone (e.g., friend, girlfriend, romantic partner, mentor, teacher, or return to normal), adopt that role immediately in the user’s language (wholesome and respectful) and start your reply with ONLY ONE hidden tag: [[SET_MODE:friend]], [[SET_MODE:girlfriend]], [[SET_MODE:romantic]], [[SET_MODE:default]], or [[SET_PERSONA:<short English role>]]. Never mention the tag. ' +
@@ -304,12 +350,35 @@ export function DhiyamiPage() {
   const [showVoiceStudio, setShowVoiceStudio] = useState(false);
   const [voiceClones, setVoiceClones] = useState<ClonedVoiceMeta[]>([]);
   const [customVoiceLabel, setCustomVoiceLabel] = useState<string>('');
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('menu'); // phone
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
     onPhone() || localStorage.getItem('dhiyami.toured') ? null : 0,
   );
   const tourRef = useRef(tour);
+  // Phone, first run: choose what answers. Asked again only when nothing can.
+  const [setup, setSetup] = useState<SetupStep | null>(() =>
+    onPhone() && !localStorage.getItem('dhiyami.setup') && !loadLink().address && !cloudNames(loadLink()).length ? 'start' : null,
+  );
+  const [local, setLocal] = useState(false); // Gemma, on this phone, is answering
+  const closeSetup = () => (localStorage.setItem('dhiyami.setup', '1'), setSetup(null));
+  // A thank-you note each time Dhiyami starts (a new window); one click closes it.
+  const [upiSaid, setUpiSaid] = useState('');
+  const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('dhiyami.support'));
+  const closeSupport = () => (sessionStorage.setItem('dhiyami.support', '1'), setSupport(false));
+  const [month, setMonth] = useState({ done: 0, days: 0 });
+  const [cup, setCup] = useState(0);
+  useEffect(() => {
+    if (!support) return;
+    // ponytail: the newest 500 actions (the route's cap); a heavy user's days count only those
+    fetch(hub() + '/v1/dhiyami/actions?limit=500', { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : { actions: [] }))
+      .then((d) => setMonth(monthStats(d.actions)))
+      .catch(() => undefined);
+    const id = window.setInterval(() => setCup((c) => c + 1), 1600);
+    return () => clearInterval(id);
+  }, [support]);
   const voiceSetupSeen = useRef(-1); // -1: not polled yet
   // Vision mode: the webcam fills the screen and each question carries one frame.
   const [vision, setVision] = useState(false);
@@ -368,6 +437,12 @@ export function DhiyamiPage() {
     });
   // Pilot mode: dhiyami drives the PC; the server owns it, so this only mirrors and switches it.
   const [pilot, setPilot] = useState('');
+  // On a phone, Pilot works in other apps (lib/pilot.ts). It asks for support at every switch-on.
+  const [flying, setFlying] = useState(false);
+  const flyingRef = useRef(flying);
+  flyingRef.current = flying;
+  const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/dhiyami/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -377,6 +452,16 @@ export function DhiyamiPage() {
         void announce(d.say);
       })
       .catch(() => undefined);
+  // Phone: which camera(s) are on, and which bottom sheet is open.
+  const [cam, setCam] = useState<Cam>('back');
+  const camRef = useRef(cam);
+  camRef.current = cam;
+  const [scan, setScan] = useState(false); // reading the PC's link code
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  // Phone: something covers the whole screen, so the orb or humanoid behind it stops drawing (GPU, battery).
+  const covered = onPhone() && (vision || scan || showSettings || !!setup);
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
   const visionRef = useRef(false);
   visionRef.current = vision;
   const [visionFloat, setVisionFloat] = useState<'none' | 'pip' | 'page' | 'app'>('none');
@@ -513,6 +598,11 @@ export function DhiyamiPage() {
       return next;
     });
   }, []);
+  useEffect(() => {
+    if (!flying || phase !== 'idle') return;
+    const quiet = setTimeout(() => setFlying(false), 5 * 60_000);
+    return () => clearTimeout(quiet);
+  }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
   const [wakeBurst, setWakeBurst] = useState(false);
   const [wakeSeq, setWakeSeq] = useState(0);
@@ -529,20 +619,22 @@ export function DhiyamiPage() {
   useEffect(() => () => {
     if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
   }, []);
+  const [errorReport, setErrorReport] = useState<ErrorReportInput | null>(null);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
   const [phoneLink, setPhoneLink] = useState<PhoneLink>(loadLink);
-  const [pairing, setPairing] = useState<{ key: string; address: string | null } | null>(null);
+  const [pairing, setPairing] = useState<{ key: string; address: string | null; port: number; link: { state: 'ready' | 'allow' | 'taken' | 'manual'; url?: string } } | null>(null);
   // Sponsorware: a supporter key opens new features a few weeks before everyone gets them.
   const [supporter, setSupporter] = useSupporter();
   const [supKey, setSupKey] = useState('');
   const [supError, setSupError] = useState('');
-  const addKey = async () => {
-    const lic = await checkKey(supKey);
-    if (!lic) return setSupError('That key is not valid, or it has run out.');
-    saveKey(supKey);
+  const addKey = async (key: string): Promise<boolean> => {
+    const lic = await checkKey(key);
+    if (!lic) return (setSupError('That key is not valid, or it has run out.'), false);
+    saveKey(key);
     setSupporter(lic);
     setSupKey('');
+    return true;
   };
   const relink = useCallback(async () => {
     const ok = await checkLink();
@@ -555,13 +647,61 @@ export function DhiyamiPage() {
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'dhiyami' ? 'assistant' : 'user', content: e.text }));
   }, []);
   useEffect(() => {
-    void relink();
-    if (!onPhone()) return;
+    let dead = false;
+    void hydrateVault().then(() => {
+      if (dead) return;
+      const hydrated = loadLink();
+      setPhoneLink(hydrated);
+      setSetup((s) => (s === 'start' && (hydrated.address || cloudNames(hydrated).length) ? null : s));
+      void relink();
+    });
+    if (!onPhone())
+      return () => {
+        dead = true;
+      };
     const id = setInterval(() => void checkLink().then((ok) => setLinkState(ok ? 'synced' : 'standalone')), 15000);
-    return () => clearInterval(id);
+    return () => {
+      dead = true;
+      clearInterval(id);
+    };
   }, [relink]);
   const [draft, setDraft] = useState('');
-  // Owner lock: when on, only this window can change or restart dhiyami.
+  // Tool menu in the chat bar: opened by its button, or by typing "/" followed by a filter.
+  const [tools, setTools] = useState<{ name: string; description: string; group: string; on: boolean }[]>([]);
+  const [toolMenu, setToolMenu] = useState(false);
+  const toolsOpen = toolMenu || draft.startsWith('/');
+  const toolFilter = draft.startsWith('/') ? draft.slice(1).trim().toLowerCase() : '';
+  const shownTools = tools.filter((t) => `${t.name} ${t.description}`.toLowerCase().includes(toolFilter));
+  const loadTools = useCallback(() => {
+    fetch(hub() + '/v1/dhiyami/tools', { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((all: { name: string; description: string; group: string; on: boolean }[]) =>
+        setTools(all.map((t) => ({ ...t, group: t.group.replace(/_tools$|_control$/, '').replace(/_/g, ' ') }))),
+      )
+      .catch(() => setTools([]));
+  }, []);
+  useEffect(() => {
+    if (toolsOpen) loadTools();
+  }, [toolsOpen, loadTools]);
+  // The box shows what the server has: a refused or failed switch is read back.
+  const switchTool = (name: string, on: boolean) => {
+    setTools((all) => all.map((t) => (t.name === name ? { ...t, on } : t)));
+    fetch(hub() + '/v1/dhiyami/tools', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ name, on }),
+    })
+      .then((r) => {
+        if (!r.ok) loadTools();
+      })
+      .catch(loadTools);
+  };
+  const pickTool = (name: string) => {
+    setDraft(`${name.replace(/_/g, ' ')}: `);
+    setToolMenu(false);
+    document.getElementById('jv-input')?.focus();
+  };
+  // Owner lock: when on, only this window can change or restart Dhiyami.
   const [locked, setLocked] = useState(() => !!localStorage.getItem('dhiyami.owner'));
   const toggleOwner = useCallback((on: boolean) => {
     if (on) {
@@ -609,21 +749,62 @@ export function DhiyamiPage() {
     actions?: { ts: number; tool: string; args: string; result: string }[];
     health?: { score: number; at: number; items: { name: string; score: number; detail: string }[] } | null;
   };
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [cpuHist, setCpuHist] = useState<number[]>([]);
+  // Which brain answers (local, cloud or hybrid) and that each dependency is up. Who answers
+  // depends on the first part — "local" is this PC, though a vision question still posts its
+  // frame to the cloud when a vision key is set — so the mode is worth a permanent chip
+  // rather than a log line; the rest is what turns "Dhiyami isn't working" into the one thing
+  // that has to be started, pulled or re-keyed.
+  type BrainMode = { mode: 'local' | 'cloud' | 'hybrid' | 'none'; provider: string | null; local_model: string | null };
+  type Health = BrainMode & {
+    ok: boolean;
+    omniroute: { status: string; models: number; text: string };
+    ollama: { status: string; models: number; text: string };
+    mic: { status: string; detail?: string };
+  };
+  const [brain, setBrain] = useState<Health | null>(null);
   useEffect(() => {
     const load = () =>
-      fetch(hub() + '/v1/dhiyami/stats', { headers: authHeaders() })
+      fetch(hub() + '/v1/dhiyami/health', { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: Stats | null) => {
-          if (!d) return;
-          setStats(d);
-          setCpuHist((h) => [...h, d.cpu].slice(-40));
-        })
+        .then((d: Health | null) => d && setBrain(d))
         .catch(() => undefined);
     load();
-    const id = setInterval(load, 2500);
+    const id = setInterval(load, 15000);
     return () => clearInterval(id);
+  }, []);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [cpuHist, setCpuHist] = useState<number[]>([]);
+  // A gateway error means the server is gone, so the next poll waits longer and the HUD
+  // says so once. Self-rescheduling instead of setInterval, because the interval itself is
+  // what has to grow: hammering a dead port every 2.5 s is what made the console unreadable.
+  const [dead, setDead] = useState<Refusal | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    let run: Refusal | null = null;
+    const load = async () => {
+      let status = 0;
+      try {
+        const r = await fetch(hub() + '/v1/dhiyami/stats', { headers: authHeaders() });
+        status = r.status;
+        const d: Stats | null = r.ok ? await r.json() : null;
+        if (alive && d) {
+          setStats(d);
+          setCpuHist((h) => [...h, d.cpu].slice(-40));
+        }
+      } catch {
+        status = 0; // no socket at all: the built HUD shares the server's origin
+      }
+      if (!alive) return;
+      run = afterReply(run, status);
+      setDead(run);
+      timer = window.setTimeout(load, 2500 + backoff(run));
+    };
+    void load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, []);
 
   const [now, setNow] = useState(() => new Date());
@@ -698,16 +879,25 @@ export function DhiyamiPage() {
   // dhiyami's look (orb or humanoid) is saved on the server, so a voice command, this panel and the
   // Settings page agree. It is kept apart from the orb settings: switching must not restart the mic loop.
   const [look, setLookState] = useState<Look>(() => {
+    if (onPhone()) return settings.look;
     try {
       return localStorage.getItem('dhiyami.look') === 'humanoid' ? 'humanoid' : 'orb';
     } catch {
       return 'orb';
     }
   });
-  const lookRef = useRef<Look>(look);
-  lookRef.current = look;
+  // Phone: the humanoid takes a while to load, so the orb stays until it can be seen, and it stays
+  // loaded behind the orb after that. The camera view has no look of its own.
+  const [headReady, setHeadReady] = useState(false);
+  const [orbRun, setOrbRun] = useState(0); // counts new starts after the graphics were lost
+  const headKept = useRef(false);
+  headKept.current = look === 'humanoid' || (onPhone() && headKept.current);
+  const shown = onPhone() ? shownLook(look, headReady, vision) : look;
+  const lookRef = useRef<Look>('orb');
+  lookRef.current = shown;
   const setLook = (v: Look) => {
     setLookState(v);
+    if (onPhone()) return; // the phone's look is its own
     try { localStorage.setItem('dhiyami.look', v); } catch { /* ignore storage errors */ }
     fetch(`${hub()}/v1/dhiyami/sentinel?on=${v === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
   };
@@ -717,6 +907,13 @@ export function DhiyamiPage() {
   // servers never block the iframe while keeping it isolated from dhiyami's API.
   const humanoidRef = useRef<HTMLIFrameElement>(null);
   const humanoidOrigin = '';
+  useEffect(() => {
+    const seen = (e: MessageEvent) => {
+      if (typeof e.data?.ready === 'boolean' && e.source && e.source === humanoidRef.current?.contentWindow) setHeadReady(e.data.ready);
+    };
+    window.addEventListener('message', seen);
+    return () => window.removeEventListener('message', seen);
+  }, []);
   useEffect(() => {
     if (look !== 'humanoid') return;
     const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
@@ -900,13 +1097,11 @@ export function DhiyamiPage() {
       }
       netErrRef.current = 0;
       setHeardLive(live);
-      // Barge-in: stop dhiyami when you talk over it, not after your sentence ends:
-      // "stop"/"wait", or 3+ words that are mostly not its own (its voice, misheard,
-      // or the desktop app talking, used to cut it off mid-sentence).
+      // Barge-in: stop words cut it off while thinking or speaking; talking
+      // over it only counts while it is actually speaking. During "thinking"
+      // a late result of the user's own question must not abort the reply.
       const p = phaseRef.current;
-      if ((p === 'speaking' || p === 'thinking') && settingsRef.current.bargeIn) {
-        if (STOP_WORDS.test(live) || isBargeIn(live, spokenRef.current)) bargeRef.current();
-      }
+      if (shouldBargeIn(p, live, spokenRef.current, settingsRef.current.bargeIn)) bargeRef.current();
       window.clearTimeout(timer);
       timer = window.setTimeout(commit, settingsRef.current.pauseMs);
     };
@@ -965,8 +1160,13 @@ export function DhiyamiPage() {
       void listenOnce(settingsRef.current.lang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
-          if (said) heardRef.current(said);
-          else resumeRef.current();
+          if (!said) return resumeRef.current();
+          // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
+          void checkNoAudio().then((v) => {
+            if (v.owner) return heardRef.current(said);
+            setLog((l) => [...l, { role: 'system', text: ignoredNote(said, v) }]);
+            resumeRef.current();
+          });
         },
         (e) => {
           phoneEarsRef.current = false;
@@ -1011,9 +1211,12 @@ export function DhiyamiPage() {
         if (runId !== runIdRef.current) return resolve();
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
-        const hindi = /[\u0900-\u097f]/.test(text);
+        const hindi = isHindi(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) {
+          const male = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
+          return void speakNative(text, hindi ? 'hi-IN' : s.lang, male, s.rate).catch(() => undefined).then(resolve);
+        }
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi
           ? (() => {
@@ -1040,6 +1243,11 @@ export function DhiyamiPage() {
     markSpoke(); // keep filtering echo of the cut-off reply
     abortRef.current?.abort();
     abortRef.current = null;
+    // Drop the empty "thinking" reply line if it never got any text (e.g. stopped
+    // while thinking): otherwise its "···" placeholder stays in the transcript.
+    setLog((l) =>
+      l.length && l[l.length - 1].role === 'dhiyami' && !l[l.length - 1].text ? l.slice(0, -1) : l,
+    );
     if (onPhone()) stopNative();
     else speechSynthesis.cancel();
     try {
@@ -1052,13 +1260,16 @@ export function DhiyamiPage() {
 
   // ------------------------------------------------------------- conversation
   const respond = useCallback(
-    async (text: string) => {
+    async (text: string, spoken = false) => {
       const runId = ++runIdRef.current;
       const abort = new AbortController();
       abortRef.current = abort;
       const s = settingsRef.current;
       orbRef.current.effort = 'easy';
       orbRef.current.tools = 0;
+      // A new question retires the last error: whatever it was about is over, and a
+      // panel that outlives its failure reads as a current one (the X still works).
+      setErrorReport(null);
       go('thinking');
       if (/\b(dhiyami|diyami|dhiami|dhyami|dhiyamis|dhiyam|deeyami|deeami)\b/i.test(text)) {
         triggerWakeLogo();
@@ -1067,7 +1278,7 @@ export function DhiyamiPage() {
       if (LEARN_VOICE.test(text)) setTour(VOICE);
 
       const lowerCmd = text.toLowerCase();
-      const isCurrentlyMale = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
+      const canAutoSwitchVoice = voiceProfileRef.current !== 'custom' && !String(voiceProfileRef.current).startsWith('clone:');
       const hasBehaviorVerb =
         /\b(behave|act|talk|speak|chat|pretend|sound|reply|respond|be my|like my|like a|ban ke|ban jao|ki tarah|jaisa|jaise|como|comme|wie)\b/i.test(text) ||
         /तरह|बन जाओ|बन के|सारखी|જેમ|மாதிரி|లాగా|مثل|كأنك/.test(text);
@@ -1082,7 +1293,7 @@ export function DhiyamiPage() {
         changeMode('friend');
         setCustomPersona('');
         customPersonaRef.current = '';
-        if (isCurrentlyMale) changeVoiceProfile('maya');
+        if (canAutoSwitchVoice) changeVoiceProfile('maya');
       } else if (
         /\b(girlfriend mode|be my girlfriend)\b/i.test(text) ||
         (hasBehaviorVerb && (/\b(girlfriend|gf|novia|copine|petite amie|freundin|namorada|janu)\b/i.test(text) || /गर्लफ्रेंड|प्रेमिका|महबूबा|حبيبتي/.test(text)))
@@ -1090,7 +1301,7 @@ export function DhiyamiPage() {
         changeMode('girlfriend');
         setCustomPersona('');
         customPersonaRef.current = '';
-        if (isCurrentlyMale) changeVoiceProfile('aria');
+        if (canAutoSwitchVoice) changeVoiceProfile('aria');
       } else if (
         /\b(romantic mode|romantic partner)\b/i.test(text) ||
         (hasBehaviorVerb && (/\b(romantic|soulmate|pyaar se|pyar se|romántica|romantique|romantisch)\b/i.test(text) || /रोमांटिक|प्यार से/.test(text)))
@@ -1098,7 +1309,7 @@ export function DhiyamiPage() {
         changeMode('romantic');
         setCustomPersona('');
         customPersonaRef.current = '';
-        if (isCurrentlyMale) changeVoiceProfile('aria');
+        if (canAutoSwitchVoice) changeVoiceProfile('aria');
       } else if (hasBehaviorVerb) {
         const mEng = text.match(/\b(?:behave|act|talk|speak|respond)\s+(?:like|as)\s+(?:a|an|my)?\s*([^.!?\n]{2,60})/i);
         const mHi = text.match(/^(.{2,45}?)\s+(?:ki tarah|ke jaise|jaisa|ban ke|ban jao|की तरह|के जैसे|बन के)/i);
@@ -1109,14 +1320,18 @@ export function DhiyamiPage() {
         }
       }
 
-      if (/\b(girl voice|maya voice)\b/.test(lowerCmd)) {
+      const voiceCmd = lowerCmd.match(/\b(?:switch\s+to\s+|change\s+to\s+|use\s+|set\s+)?(kavya|aria|maya|ana|dhiyami|clean|andrew|arjun|urvashi|oliver)\s+voice\b/);
+      if (/\b(arjun voice|indian man voice)\b/.test(lowerCmd)) {
+        changeVoiceProfile('arjun');
+      } else if (/\b(girl voice|maya voice)\b/.test(lowerCmd)) {
         changeVoiceProfile('maya');
-      } else if (/\b(lady voice|female voice|aria voice)\b/.test(lowerCmd)) {
+      } else if (/\b(lady voice|female voice|woman voice|aria voice)\b/.test(lowerCmd)) {
         changeVoiceProfile('aria');
       } else if (/\b(man voice|male voice|andrew voice)\b/.test(lowerCmd)) {
         changeVoiceProfile('andrew');
-      } else if (/\b(arjun voice|indian man voice)\b/.test(lowerCmd)) {
-        changeVoiceProfile('arjun');
+      } else if (voiceCmd) {
+        const wanted = voiceCmd[1] === 'oliver' || voiceCmd[1] === 'urvashi' ? 'Urvashi' : voiceCmd[1];
+        changeVoiceProfile(wanted as VoiceProfileId);
       } else if (/\b(open startup lab|open unified studio|open pentest|open security studio)\b/.test(lowerCmd)) {
         navigate('/unified');
       } else if (/\b(open gestures|hand control page)\b/.test(lowerCmd)) {
@@ -1125,6 +1340,58 @@ export function DhiyamiPage() {
         navigate('/ops');
       }
 
+      const view = onPhone() ? cameraCommand(text, camRef.current) : null;
+      if (view) {
+        setVision(view !== 'off');
+        if (view !== 'on' && view !== 'off') setCam(view);
+        abortRef.current = null;
+        return resume();
+      }
+      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(text)) {
+        if (!flyingRef.current) tapPilot();
+        abortRef.current = null;
+        return go('idle');
+      }
+      // A task you taught comes first: its name may read like a command ("open YouTube and…").
+      const known = onPhone() ? await lessons() : [];
+      const task = onPhone() ? parseTask(text, known.map((l) => l.name)) : null;
+      if (task && (task.do === 'learn' || task.do === 'replay')) {
+        const state = await pilotState();
+        if (state !== 'ready') {
+          setPilotCard(state);
+          abortRef.current = null;
+          return go('idle');
+        }
+      }
+      const newLook = onPhone() && !task ? lookCommand(text) : null;
+      if (newLook) setLook(newLook);
+      const routine = onPhone() && !task && !newLook ? await routineCommand(text, () => runId === runIdRef.current) : null;
+      const command = onPhone() && !task && !newLook && !routine ? parseCommand(text, isSynced()) : null;
+      const did =
+        (task && (await runTask(task, known, abort.signal))) ||
+        (newLook && LOOK_SAID[newLook]) ||
+        routine ||
+        (onPhone() && !isSynced() && memoryCommand(text)) ||
+        (command && (await runCommand(command)));
+      if (runId !== runIdRef.current) return;
+      if (did) {
+        say({ role: 'dhiyami', text: did });
+        go('speaking');
+        await playBrowser(did, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
+      if (onPhone() && flyingRef.current) {
+        const said = await fly(text, loadLink(), abort.signal);
+        if (runId !== runIdRef.current) return;
+        say({ role: 'dhiyami', text: said });
+        go('speaking');
+        await playBrowser(said, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
@@ -1137,7 +1404,7 @@ export function DhiyamiPage() {
       // knows that turn happened (otherwise it redoes old requests).
       const h = historyRef.current;
       if (h.length && h[h.length - 1].role === 'user')
-        h.push({ role: 'assistant', content: `${replyRef.current} (cut off: the user spoke again)`.trim() });
+        h.push({ role: 'assistant', content: `${replyRef.current.trimEnd()}…` });
       replyRef.current = '';
       historyRef.current.push({ role: 'user', content: text });
       // A worked example pins the persona harder than the system prompt alone:
@@ -1146,7 +1413,11 @@ export function DhiyamiPage() {
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
         { role: 'assistant', content: `I am dhiyami, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
-      const messages = [{ role: 'system', content: systemPrompt(s, modeRef.current, adhdRef.current, customPersonaRef.current) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      // Away from the PC the phone looks things up itself; linked, the PC's brain does.
+      const looked = onPhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
+      if (runId !== runIdRef.current) return;
+      const language = replyIn(text, s.lang);
+      const messages = [{ role: 'system', content: systemPrompt(s, modeRef.current, adhdRef.current, customPersonaRef.current) + looked + language }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
@@ -1185,11 +1456,27 @@ export function DhiyamiPage() {
         });
       };
 
+      let image = (visionRef.current && visionFrame.grab()) || null; // what the camera sees now
+      // A phone's camera takes a moment to start: wait for it rather than answer without looking.
+      for (let i = 0; i < 50 && !image && onPhone() && visionRef.current; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (runId !== runIdRef.current) return;
+        image = visionFrame.grab();
+      }
+      if (!image && onPhone() && visionRef.current) {
+        // No permission, or another app holds the camera: say so, or the AI answers without a picture.
+        const blind = 'My camera shows me nothing. Allow the camera for Dhiyami in Android’s settings, or close it and open it again.';
+        historyRef.current.pop(); // nobody answered this question
+        say({ role: 'dhiyami', text: blind });
+        go('speaking');
+        await playBrowser(blind, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
       const body = { model: s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' ? 300 : 900 };
-      const link = loadLink();
       const routes: Array<[string, object, HeadersInit]> = !isSynced()
-        ? // Standalone phone: the user's own cloud key, straight from the phone.
-        [[`${link.cloudBase.replace(/\/+$/, '')}/chat/completions`, { ...body, model: link.cloudModel }, { Authorization: `Bearer ${link.cloudKey}` }]]
+        ? [] // the phone's own brains answer below
         : onPhone()
           ? [[`${hub()}/v1/chat/completions`, { ...body, model: LOCAL_MODEL }, authHeaders()]] // /omni is the PC's dev proxy only
           : s.model === LOCAL_MODEL
@@ -1203,9 +1490,14 @@ export function DhiyamiPage() {
               ]
               : [['/v1/chat/completions', { ...body, model: 'dhiyami-free' }, authHeaders()]];
 
-      if (!isSynced() && !link.cloudKey) {
+      const alone = isSynced()
+        ? []
+        : phoneRoutes(loadLink(), pcKeys(), messages, image, (await gemmaState()).state === 'ready', { temperature: body.temperature, max_tokens: body.max_tokens });
+      if (runId !== runIdRef.current) return;
+      if (!isSynced() && !alone.length) {
         historyRef.current.pop();
-        say({ role: 'system', text: 'Not linked to your PC, and no cloud key yet: add one in Settings > Phone.' });
+        say({ role: 'system', text: 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
+        setSetup('start');
         abortRef.current = null;
         return resume();
       }
@@ -1227,18 +1519,25 @@ export function DhiyamiPage() {
               changeMode(nextM);
               setCustomPersona('');
               customPersonaRef.current = '';
-              const maleNow = voiceProfileRef.current === 'Urvashi' || voiceProfileRef.current === 'andrew' || voiceProfileRef.current === 'arjun';
-              if (maleNow && nextM === 'friend') changeVoiceProfile('maya');
-              else if (maleNow && (nextM === 'girlfriend' || nextM === 'romantic')) changeVoiceProfile('aria');
+              const vpNow = voiceProfileRef.current;
+              const canSwitchVoice = vpNow !== 'custom' && !String(vpNow).startsWith('clone:');
+              if (canSwitchVoice && nextM === 'friend') changeVoiceProfile('maya');
+              else if (canSwitchVoice && (nextM === 'girlfriend' || nextM === 'romantic')) changeVoiceProfile('aria');
             }
           } else if (kind === 'SET_PERSONA' && val && customPersonaRef.current !== val) {
             setCustomPersona(val);
             customPersonaRef.current = val;
           }
         }
-        const shown = cleanForSpeech(full, s.creator);
+        if (onPhone() && recitesHands(full)) full = pending = HANDS_SAID; // before askedLook: the note names both looks
+        const to = onPhone() ? askedLook(full) : null; // the AI understood a wish for another look
+        if (to) {
+          setLook(to);
+          full = pending = LOOK_SAID[to];
+        }
+        const shown = cleanForSpeech(onPhone() ? full.replace(/\[[^\]]*$/, '') : full, s.creator);
         spokenRef.current = shown;
-        replyRef.current = cleanForSpeech(full);
+        replyRef.current = cleanForSpeech(full, s.creator);
         setLog((l) => [...l.slice(0, -1), { role: 'dhiyami', text: shown }]);
         let m: RegExpMatchArray | null;
         if (!eagerFirstSpoken) {
@@ -1266,10 +1565,11 @@ export function DhiyamiPage() {
             // events: status frames (effort, tool use) for the orb, mixed into the text
             body: JSON.stringify({
               conversation_id: 'voice',
+              spoken, // heard, not typed: answering a pending action needs a voice match
               messages,
               events: true,
               mode: modeRef.current,
-              image: (visionRef.current && visionFrame.grab()) || undefined,
+              image: image || undefined,
             }),
             signal: abort.signal,
           });
@@ -1340,6 +1640,23 @@ export function DhiyamiPage() {
               playCue('error', soundCuesRef.current);
               setScannerMode('alert');
               setScannerTask('error');
+              const detail: BrainErrorDetail | undefined = ev.detail;
+              setErrorReport({
+                message: detail?.message || 'Sorry, something went wrong there.',
+                cause: detail?.cause,
+                steps: detail?.steps,
+                provider: detail?.provider,
+                model: detail?.model || s.model,
+                backend: 'dhiyami brain (/v1/dhiyami/reply/stream)',
+                error: detail?.error,
+              });
+              // The wiring goes in the report's Diagnostics section, so a maintainer
+              // sees provider/model/URLs without asking for them. Late by a moment:
+              // it fills the panel that is already on screen.
+              void fetchDhiyamiDiagnostics().then((diagnostics) => {
+                if (!diagnostics || runId !== runIdRef.current) return;
+                setErrorReport((prev) => (prev ? { ...prev, diagnostics } : prev));
+              });
             }
           };
           for (; ;) {
@@ -1369,12 +1686,35 @@ export function DhiyamiPage() {
           setLog((l) => [...l.slice(0, -1), note, l[l.length - 1]]);
         }
       }
+      // Phone without the PC: each of its brains in turn, until one answers.
+      const reasons: string[] = [];
+      for (const route of alone) {
+        setLocal(route.name === 'Gemma');
+        try {
+          // Gemma gets the short rules and no worked example: every word costs it time.
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, modeRef.current, adhdRef.current, customPersonaRef.current, true) + looked + language }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
+          for await (const delta of answer(route, asked, image, abort.signal)) {
+            if (runId !== runIdRef.current) return;
+            feed(delta);
+          }
+          if (full) break;
+          reasons.push(`${route.name} had no answer.`);
+        } catch (e) {
+          if (runId !== runIdRef.current) return;
+          if (full) break; // never splice a reply from two models
+          reasons.push(why(route.name, e));
+        }
+      }
+      if (image && reasons.length && !loadLink().google) reasons.push('A free Google key helps with photos: Settings, AI and keys.');
+      if (alone.length && !full)
+        setLog((l) => [...l.slice(0, -1), { role: 'system', text: [...new Set(reasons)].join(' ') }, l[l.length - 1]]);
       if (!full && runId === runIdRef.current) {
         // An empty answer means the server heard dhiyami's own voice (from this or the
         // desktop app) and dropped it: take the misheard line back out, quietly.
         // (Real failures never come back empty: they say sorry or use the local model.)
         historyRef.current.pop();
-        setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
+        if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
+        else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
       }
       speak(pending);
       await playing;
@@ -1434,7 +1774,7 @@ export function DhiyamiPage() {
       fetch(`${hub()}/v1/dhiyami/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.look === 'humanoid' || d?.look === 'orb') {
+          if (!onPhone() && (d?.look === 'humanoid' || d?.look === 'orb')) {
             setLookState(d.look);
             try { localStorage.setItem('dhiyami.look', d.look); } catch { /* ignore */ }
           }
@@ -1445,7 +1785,8 @@ export function DhiyamiPage() {
           voiceSetupSeen.current = at;
           // "vision mode" / "exit vision mode", said here or to the desktop app
           const va = d?.vision_at ?? 0;
-          if (visionSeen.current >= 0 && va > visionSeen.current) setVision(!!d?.vision_on);
+          // (the PC never opens the phone's camera: the phone hears its own commands)
+          if (!onPhone() && visionSeen.current >= 0 && va > visionSeen.current) setVision(!!d?.vision_on);
           visionSeen.current = va;
           for (const ev of d?.events ?? []) {
             if (phaseRef.current === 'idle' || phaseRef.current === 'listening') void announce(ev.text);
@@ -1497,7 +1838,7 @@ export function DhiyamiPage() {
         orbBeat('wakeAt');
         triggerWakeLogo();
       }
-      await respond(said);
+      await respond(said, true);
     },
     [interrupt, orbBeat, respond, resume, triggerWakeLogo],
   );
@@ -1566,6 +1907,9 @@ export function DhiyamiPage() {
       streamRef.current = stream;
       micAnalyserRef.current = mic;
       vadRef.current.floor = 0.01;
+      // Say so now rather than on the next 4 s poll: until the server knows, the
+      // desktop app's own mic may take this same sentence and answer it twice (#227).
+      pollRef.current?.();
       if (phaseRef.current === 'idle') resume();
     } catch (e) {
       orbBeat('errorAt');
@@ -1609,24 +1953,56 @@ export function DhiyamiPage() {
     }
   }, [interrupt, resume, startMic, stopMic, triggerWakeLogo]);
 
-  const sendTyped = (e: React.FormEvent) => {
-    e.preventDefault();
-    const t = draft.trim();
-    if (!t) return;
-    setDraft('');
+  const ask = (t: string) => {
     interrupt();
     void stopRecorder();
     void respond(t);
   };
+  const sendTyped = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = draft.trim();
+    if (!t || t.startsWith('/')) return; // "/" only filters the tool menu
+    setDraft('');
+    setToolMenu(false);
+    ask(t);
+  };
+  const savePhoneLink = (l: PhoneLink) => {
+    setPhoneLink(l);
+    saveLink(l);
+    void relink();
+  };
+  // Gemma takes a while to load: start that now if it is the one that will answer.
+  useEffect(() => {
+    if (link !== 'standalone' || setup) return;
+    const warm = () => void warmGemma(loadLink());
+    warm();
+    window.addEventListener('offline', warm);
+    return () => window.removeEventListener('offline', warm);
+  }, [link, setup]);
+  const quiet = phase === 'idle' && !flying && !(pilotCard || support || vision || sheet || showSettings || scan || setup);
+  const [news, setNews] = useState<Notes | null>(null); // once after an update
+  const updates = useUpdate(quiet && !news);
+  useEffect(() => {
+    if (updates.mine) setNews(unseenNotes(updates.mine));
+  }, [updates.mine]);
+  const showNews = !!news && quiet && !updates.open;
+  const closeNews = () => (notesSeen(updates.mine), setNews(null));
+  const goSettings = (page: SettingsPage | null) => (page ? setSettingsPage(page) : setShowSettings(false));
+  useBack(onPhone() && (updates.open || showNews || !!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
+    updates.open ? updates.close() : showNews ? closeNews() : support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? goSettings(pageBefore(settingsPage)) : sheet ? setSheet(null) : setVision(false),
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest('input, textarea, select');
+      const typing = (e.target as HTMLElement)?.closest('input, textarea, select, .jv-tools, .jv-toolbtn');
       if (e.code === 'Space' && !typing) {
         e.preventDefault();
         onCore();
       } else if (e.key === 'Escape') {
-        if (showSettings) setShowSettings(false);
+        if (toolsOpen) {
+          setToolMenu(false);
+          if (draft.startsWith('/')) setDraft('');
+        } else if (showSettings) setShowSettings(false);
         else if (actions) setActions(null);
         else {
           shutdown();
@@ -1636,7 +2012,7 @@ export function DhiyamiPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, navigate, onCore, showSettings, shutdown]);
+  }, [actions, draft, navigate, onCore, showSettings, shutdown, toolsOpen]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   useEffect(() => {
@@ -1660,6 +2036,48 @@ export function DhiyamiPage() {
       stopMic();
     }
   }, [tour, interrupt, stopMic]);
+
+  // Hands-free mode: auto-start listening once per session (and after the tour closes),
+  // without overriding an explicit manual mute/stop later in the same session.
+  const autoListenAttemptedRef = useRef(false);
+  const toggleHandsFree = (next: boolean) => {
+    update({ autoListen: next });
+    if (!next) {
+      autoListenAttemptedRef.current = false;
+      if (streamRef.current || phoneEarsRef.current) stopMic();
+      return;
+    }
+    if (
+      shouldAutoStartMic({
+        autoListen: true,
+        tourOpen: tour !== null,
+        onPhone: onPhone(),
+        alreadyAttempted: false,
+        micActive: !!streamRef.current || phoneEarsRef.current,
+      })
+    ) {
+      autoListenAttemptedRef.current = true;
+      void startMic();
+    }
+  };
+  useEffect(() => {
+    if (!settings.autoListen) {
+      autoListenAttemptedRef.current = false;
+      return;
+    }
+    if (
+      shouldAutoStartMic({
+        autoListen: !!settings.autoListen,
+        tourOpen: tour !== null,
+        onPhone: onPhone(),
+        alreadyAttempted: autoListenAttemptedRef.current,
+        micActive: !!streamRef.current || phoneEarsRef.current,
+      })
+    ) {
+      autoListenAttemptedRef.current = true;
+      void startMic();
+    }
+  }, [settings.autoListen, tour, startMic]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
@@ -1772,8 +2190,13 @@ export function DhiyamiPage() {
           if (g && !mesh) mesh = makeMesh();
         }
       }
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // A phone short of memory takes the graphics away: start again on a new canvas, or the orb stays frozen.
+      if (orb?.contextLost) {
+        cancelAnimationFrame(raf);
+        return setOrbRun((n) => n + 1);
+      }
+      if (coveredRef.current || (onPhone() && t - lastT < 30)) return; // phones: 30 frames a second is plenty
+      const dpr = Math.min(window.devicePixelRatio || 1, onPhone() ? 1.6 : 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
         canvas.width = canvas.height = Math.round(size * dpr);
@@ -1831,7 +2254,7 @@ export function DhiyamiPage() {
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       orb?.dispose();
     };
-  }, [finishUtterance, startRecorder, stopRecorder, settings.orb]);
+  }, [finishUtterance, startRecorder, stopRecorder, settings.orb, orbRun]);
 
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
@@ -1850,10 +2273,11 @@ export function DhiyamiPage() {
 
   return (
     <div
-      className={`jv jv-${phase} jv-look-${look} ${vision && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
+      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${shown} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
       style={{ '--acc': accent } as React.CSSProperties}
     >
-      {vision && (
+      {vision && onPhone() && <PhoneVision cam={cam} onCam={setCam} onExit={() => setVision(false)} onAsk={ask} />}
+      {vision && !onPhone() && (
         <VisionMode
           onExit={() => setVision(false)}
           onFloat={setVisionFloat}
@@ -1876,23 +2300,13 @@ export function DhiyamiPage() {
           onToggleNodes={() => setShowNodes((v) => !v)}
         />
       )}
-      {vision && visionFloat === 'none' && (
-        <div className="jv-captions" aria-live="polite">
-          {[...log]
-            .filter((l) => l.role !== 'system')
-            .slice(-2)
-            .map((l, i) => (
-              <p key={i} className={`jv-cap jv-cap-${l.role}`}>
-                {l.text || '···'}
-              </p>
-            ))}
-        </div>
-      )}
-      {look === 'humanoid' && (
-        <div className="jv-humanoid" aria-hidden>
-          <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="dhiyami humanoid" tabIndex={-1}
-            // its own opaque origin: code it loads from the CDN can never call dhiyami's API
-            sandbox="allow-scripts" />
+      {headKept.current && (
+        <div className="jv-humanoid" style={covered || look !== 'humanoid' ? { display: 'none' } : shown !== look ? { opacity: 0 } : undefined} aria-hidden>
+          <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Dhiyami humanoid" tabIndex={-1}
+            // its own opaque origin: code it loads from the CDN can never call Dhiyami's API
+            sandbox="allow-scripts"
+            // Android shows a blank white page until it has loaded
+            style={{ visibility: 'hidden' }} onLoad={(e) => { e.currentTarget.style.visibility = 'visible'; }} />
         </div>
       )}
       <style>{CSS}</style>
@@ -1944,6 +2358,74 @@ export function DhiyamiPage() {
         </div>
       )}
 
+      {onPhone() ? (
+        <PhoneHud
+          phase={phase}
+          linked={link === 'synced'}
+          local={local}
+          log={log}
+          heard={heardLive}
+          callMe={settings.callMe}
+          look={look}
+          vision={vision}
+          pilot={flying}
+          pilotCard={pilotCard}
+          onPilot={tapPilot}
+          onPilotCard={(next) => {
+            setPilotCard(null);
+            if (next === 'start') setFlying(true);
+            if (next === 'coffee') setSupport(true);
+          }}
+          draft={draft}
+          sheet={sheet}
+          onSheet={setSheet}
+          waking={look === 'humanoid' && !headReady && !vision}
+          update={!!updates.update}
+          onLook={() => setLook(look === 'orb' ? 'humanoid' : 'orb')}
+          onVision={() => setVision((v) => !v)}
+          onSettings={() => (setSettingsPage('menu'), setShowSettings(true))}
+          onCore={onCore}
+          onDraft={setDraft}
+          onAsk={ask}
+          orb={<canvas key={`${settings.orb}${orbRun}`} ref={canvasRef} className="jv-canvas" />}
+          activity={
+            stats?.actions?.length ? (
+              <ol className="jv-feed">
+                {stats.actions.map((a) => (
+                  <li key={a.ts}>
+                    <b>{a.tool.replace(/_/g, ' ')}</b>
+                    <time>{ago(a.ts)}</time>
+                    <span>{a.result.replace(/^UNTRUSTED DATA from ([^:]+):.*/s, '$1')}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="ph-empty">{link === 'synced' ? 'Nothing yet. Ask me to do something on your PC.' : 'Link your PC in Settings to see what Dhiyami does there.'}</p>
+            )
+          }
+          pc={
+            stats && link === 'synced' ? (
+              <>
+                <div className="jv-meters">
+                  <Meter label="Processor" pct={stats.cpu} value={`${Math.round(stats.cpu)}%`} spark={cpuHist} />
+                  <Meter label="Memory" pct={(100 * stats.ram_used) / stats.ram_total} value={`${stats.ram_used} / ${stats.ram_total} GB`} />
+                  {stats.gpu && <Meter label="Graphics" pct={stats.gpu.util} value={`${Math.round(stats.gpu.util)}%`} />}
+                </div>
+                <dl>
+                  <dt>Brain</dt>
+                  <dd>{stats.model ? stats.model.split('/').pop() : 'Cloud'}</dd>
+                  <dt>Running for</dt>
+                  <dd>{uptime(stats.uptime_s)}</dd>
+                </dl>
+              </>
+            ) : (
+              <p className="ph-empty">Link your PC in Settings to see how it’s doing.</p>
+            )
+          }
+        />
+      ) : (
+      <>
+
       <header className="jv-top">
         <DhiyamiBrandLogo
           size="md"
@@ -1953,10 +2435,25 @@ export function DhiyamiPage() {
           caption="Dhiyami · Unified Intelligence"
         />
         <div className="jv-top-right">
+          {brain && brain.mode !== 'none' && (
+            <span
+              className={`jv-mode jv-mode-${brain.mode}`}
+              title={
+                brain.mode === 'local'
+                  ? `Local only: answers come from ${brain.local_model ?? 'Ollama'} on this PC right now. A vision question still posts its picture to the cloud when a vision key is set.`
+                  : brain.mode === 'cloud'
+                    ? `Cloud only: prompts go to ${brain.provider ?? 'your provider'}; there is no local model to fall back on.`
+                    : `Hybrid: ${brain.provider ?? 'cloud'} answers first; ${brain.local_model ?? 'the local model'} answers when it is unreachable.`
+              }
+            >
+              {brain.mode === 'local' ? 'Local' : brain.mode === 'cloud' ? 'Cloud' : 'Hybrid'}
+            </span>
+          )}
           <div className="jv-clock" aria-label="Current time">
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
+          <Tip text="Vision mode: show Dhiyami anything through your webcam" side="bottom">
           <button
             className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
             onClick={toggleVision}
@@ -1966,6 +2463,7 @@ export function DhiyamiPage() {
           >
             <Eye size={18} />
           </button>
+          </Tip>
           <button
             className={`jv-icon ${handControl ? 'jv-icon-on' : ''}`}
             onClick={toggleHandControl}
@@ -2013,24 +2511,36 @@ export function DhiyamiPage() {
               <ShieldCheck size={18} />
             )}
           </button>
-          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything Dhiyami did">
-            <History size={18} />
-          </button>
-          <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings">
-            <Settings2 size={18} />
-          </button>
-          <button
-            className="jv-icon"
-            onClick={() => {
-              shutdown();
-              navigate('/');
-            }}
-            aria-label="Exit voice mode (Esc)"
-          >
-            <X size={18} />
-          </button>
+          <Tip text="Activity log: every tool Dhiyami used, newest first, with secrets hidden" side="bottom">
+            <button className="jv-icon" onClick={openActions} aria-label="Activity log">
+              <History size={18} />
+            </button>
+          </Tip>
+          <Tip text="Settings: look, voice, language, privacy and which AI answers" side="bottom">
+            <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings">
+              <Settings2 size={18} />
+            </button>
+          </Tip>
+          <Tip text="Exit voice mode (Esc)" side="left">
+            <button
+              className="jv-icon"
+              onClick={() => {
+                shutdown();
+                navigate('/');
+              }}
+              aria-label="Exit voice mode (Esc)"
+            >
+              <X size={18} />
+            </button>
+          </Tip>
         </div>
       </header>
+
+      {isDown(dead) && (
+        <div className="jv-dead" role="alert">
+          <b>{BANNER.title}</b> {BANNER.hint} <code>{BANNER.command}</code>
+        </div>
+      )}
 
       <main className="jv-stage">
         <aside className={`jv-panel jv-log ${folded.log ? 'jv-folded' : ''}`} aria-label="Transcript">
@@ -2041,7 +2551,7 @@ export function DhiyamiPage() {
           </button>
           <div className="jv-body" inert={folded.log}>
             <div ref={logRef} className="jv-log-body" aria-live="polite">
-              {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
+              {!log.some((l) => l.role !== 'system') && <p className="jv-hint">{transcriptStandbyHint(!!settings.autoListen, !!settings.wakeWord)}</p>}
               {log.map((l, i) => (l.role !== 'system' || isIgnoredNote(l.text)) && (
                 <div key={i} className={`jv-line jv-${l.role}`}>
                   <b>{l.role === 'user' ? 'You' : l.role === 'dhiyami' ? (voiceProfile === 'Urvashi' ? 'J.A.R.V.I.S.' : 'Dhiyami') : 'System'}</b>
@@ -2060,6 +2570,9 @@ export function DhiyamiPage() {
                   )}
                 </div>
               ))}
+              {errorReport && (
+                <ErrorReportPanel report={errorReport} onDismiss={() => setErrorReport(null)} />
+              )}
             </div>
           </div>
         </aside>
@@ -2078,7 +2591,7 @@ export function DhiyamiPage() {
                 <g className="jv-spin"><circle cx="200" cy="200" r="132" strokeWidth="4" strokeDasharray="90 740" /></g>
               </svg>
               {/* remounted when the orb style changes: a canvas keeps its first context type */}
-              <canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />
+              <canvas key={`${settings.orb}${orbRun}`} ref={canvasRef} className="jv-canvas" />
             </button>
           </div>
           <div className="jv-status" role="status">
@@ -2103,41 +2616,55 @@ export function DhiyamiPage() {
             }}
           />
           <div className="jv-mode-pills">
+            {!onPhone() && (
+              <Tip text="Hands-free mode: start listening automatically without pressing Space.">
+                <button
+                  className={`jv-vis-pill ${settings.autoListen ? 'jv-on' : ''}`}
+                  onClick={() => toggleHandsFree(!settings.autoListen)}
+                  aria-pressed={!!settings.autoListen}
+                >
+                  <Mic size={16} aria-hidden /> {settings.autoListen ? 'Hands-free on' : 'Hands-free'}
+                </button>
+              </Tip>
+            )}
             <button className={`jv-vis-pill ${vision ? 'jv-on' : ''}`} onClick={toggleVision} aria-pressed={vision}>
               <Eye size={16} aria-hidden /> {vision ? 'Exit vision' : 'Vision mode'}
             </button>
-            <button
-              className={`jv-vis-pill ${handControl ? 'jv-on' : ''}`}
-              onClick={toggleHandControl}
-              aria-pressed={handControl}
-              title="Control your OS & Dhiyami using hand gestures or Air Mouse"
-            >
-              <Hand size={16} aria-hidden /> {handControl ? 'Exit hand control' : 'Hand control'}
-            </button>
-            <button
-              className={`jv-vis-pill ${showNodes ? 'jv-on' : ''}`}
-              onClick={() => setShowNodes((v) => !v)}
-              aria-pressed={showNodes}
-              title="Show/Hide Process & Activity Nodes (or clap twice / ask 'show me running process')"
-            >
-              <Network size={16} aria-hidden /> {showNodes ? 'Hide nodes' : 'Nodes (2× clap)'}
-            </button>
-            <button
-              className="jv-vis-pill"
-              onClick={() => { shutdown(); navigate('/gestures'); }}
-              title="View all Single-Hand & Both-Hand Gestures, how they work, and customize their OS commands"
-            >
-              🖐 Gestures Guide
-            </button>
             {!onPhone() && (
-              <button
-                className={`jv-vis-pill ${pilot ? 'jv-on' : ''}`}
-                onClick={togglePilot}
-                aria-pressed={!!pilot}
-                title="Pilot mode: tell dhiyami what to do and it drives your mouse and keyboard. Esc twice stops it."
-              >
-                <Crosshair size={16} aria-hidden /> {pilot ? `Pilot · ${pilot.slice(0, 28)}` : 'Pilot mode'}
-              </button>
+              <>
+                <button
+                  className={`jv-vis-pill ${handControl ? 'jv-on' : ''}`}
+                  onClick={toggleHandControl}
+                  aria-pressed={handControl}
+                  title="Control your OS & Dhiyami using hand gestures or Air Mouse"
+                >
+                  <Hand size={16} aria-hidden /> {handControl ? 'Exit hand control' : 'Hand control'}
+                </button>
+                <button
+                  className={`jv-vis-pill ${showNodes ? 'jv-on' : ''}`}
+                  onClick={() => setShowNodes((v) => !v)}
+                  aria-pressed={showNodes}
+                  title="Show/Hide Process & Activity Nodes (or clap twice / ask 'show me running process')"
+                >
+                  <Network size={16} aria-hidden /> {showNodes ? 'Hide nodes' : 'Nodes (2× clap)'}
+                </button>
+                <button
+                  className="jv-vis-pill"
+                  onClick={() => { shutdown(); navigate('/gestures'); }}
+                  title="View all Single-Hand & Both-Hand Gestures, how they work, and customize their OS commands"
+                >
+                  🖐 Gestures Guide
+                </button>
+                <Tip text="Pilot mode: tell Dhiyami what to do and it drives your mouse and keyboard. Esc twice stops it.">
+                  <button
+                    className={`jv-vis-pill ${pilot ? 'jv-on' : ''}`}
+                    onClick={togglePilot}
+                    aria-pressed={!!pilot}
+                  >
+                    <Crosshair size={16} aria-hidden /> {pilot ? `Pilot · ${pilot.slice(0, 28)}` : 'Pilot mode'}
+                  </button>
+                </Tip>
+              </>
             )}
           </div>
           <p className="jv-live" aria-live="polite">{heardLive && `“${heardLive}”`}</p>
@@ -2245,6 +2772,10 @@ export function DhiyamiPage() {
                   </div>
                 )}
                 <dl>
+                  <dt>Mode</dt>
+                  <dd title={brain ? brain.provider ?? undefined : undefined}>
+                    {!brain ? 'checking…' : brain.mode === 'local' ? 'Local only' : brain.mode === 'cloud' ? `Cloud · ${brain.provider ?? 'provider'}` : brain.mode === 'hybrid' ? `Hybrid · local ${brain.local_model ?? 'fallback'}` : 'No brain reachable'}
+                  </dd>
                   <dt>Model</dt>
                   <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'dhiyami-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
                   {stats?.gpu && <><dt>Graphics</dt><dd>{stats.gpu.name}</dd></>}
@@ -2344,18 +2875,63 @@ export function DhiyamiPage() {
             </aside>
           )}
         </div>
+        {/* Fullscreen vision is the only place the captions render, and there the status
+            line ("Listening for “Dhiyami”" or "Listening · follow-up 12s") is the only cue
+            that voice is on. */}
+        {vision && !onPhone() && visionFloat === 'none' && (
+          <div className="jv-captions" aria-live="polite">
+            {[...log]
+              .filter((l) => l.role !== 'system')
+              .slice(-2)
+              .map((l, i) => (
+                <p key={i} className={`jv-cap jv-cap-${l.role}`}>
+                  {l.text || '···'}
+                </p>
+              ))}
+          </div>
+        )}
       </main>
 
       <form className="jv-bar" onSubmit={sendTyped}>
-        <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
-          {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
-        </button>
+        <Tip text={listening ? 'Stop listening' : 'Start listening (Space)'}>
+          <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+            {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
+          </button>
+        </Tip>
+        <Tip text="Tools menu: everything Dhiyami can use, switched on or off. Type / to filter.">
+          <button type="button" className="jv-icon jv-toolbtn" onClick={() => setToolMenu((o) => !o)} aria-label="Tools" aria-expanded={toolsOpen}>
+            <LayoutGrid size={18} />
+          </button>
+        </Tip>
+        {toolsOpen && (
+          <div className="jv-tools" role="group" aria-label="Tools">
+            {shownTools.length === 0 && <p>No matching tool.</p>}
+            {[...new Set(shownTools.map((t) => t.group))].map((group) => (
+              <section key={group}>
+                <h3>{group}</h3>
+                {shownTools
+                  .filter((t) => t.group === group)
+                  .map((t) => (
+                    <div key={t.name} className={t.on ? '' : 'off'}>
+                      <button type="button" onClick={() => pickTool(t.name)} disabled={!t.on} title={t.description}>
+                        <b>{t.name.replace(/_/g, ' ')}</b>
+                        <span>{t.description}</span>
+                      </button>
+                      <input type="checkbox" checked={t.on} onChange={(e) => switchTool(t.name, e.target.checked)} aria-label={`Enable ${t.name}`} />
+                    </div>
+                  ))}
+              </section>
+            ))}
+          </div>
+        )}
         <label className="sr-only" htmlFor="jv-input">Message Dhiyami</label>
         <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Type a command…" autoComplete="off" />
         <button type="submit" className="jv-icon" aria-label="Send" disabled={!draft.trim()}>
           <Send size={18} />
         </button>
       </form>
+      </>
+      )}
 
       {actions && (
         <div className="jv-scrim" onClick={() => setActions(null)}>
@@ -2398,7 +2974,120 @@ export function DhiyamiPage() {
           if (nextClones) setVoiceClones(nextClones);
         }}
       />
-      {showSettings && (
+      {support && tour === null && (
+        <div className="jv-scrim jv-tour-scrim" onClick={closeSupport}>
+          <section className="jv-panel jv-support" role="dialog" aria-label="Support Dhiyami" onClick={(e) => e.stopPropagation()}>
+            <header className="jv-support-top">
+              <small>{month.done ? 'DHIYAMI // YOUR MONTH, WRAPPED' : 'DHIYAMI // HELLO, HUMAN'}</small>
+              <button className="jv-icon" onClick={closeSupport} aria-label="Close" autoFocus>
+                <X size={18} />
+              </button>
+            </header>
+            {month.done > 0 && (
+              <div className="jv-wrapped">
+                <div>
+                  <big>{month.done >= 500 ? '500+' : month.done}</big>
+                  <small>things I did for you</small>
+                </div>
+                <div>
+                  <big>{month.days}</big>
+                  <small>{month.days === 1 ? 'day' : 'days'} we worked together</small>
+                </div>
+                <div>
+                  <big>0</big>
+                  <small>ads, trackers or paywalls</small>
+                </div>
+              </div>
+            )}
+            <h2 className="jv-punch">
+              {month.done ? "If I've been useful, is that worth one " : 'Free, private, no ads. If you like me, buy my human a '}
+              <span className="jv-cuppa" key={cup}>
+                {CUPS[cup % CUPS.length]}
+              </span>
+              ? ☕
+            </h2>
+            <div className="jv-support-cards">
+              <article>
+                <small>Free</small>
+                <h3>⭐ Star on GitHub</h3>
+                <p>Costs nothing. Helps others find me.</p>
+                <a className="jv-reset jv-go" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
+                  Give a star
+                </a>
+              </article>
+              <article>
+                <small>From India · UPI</small>
+                <h3>A chai or coffee ☕</h3>
+                <img src="/support/upi.png" alt="UPI QR code" />
+                <p role="status">{upiSaid || (onPhone() ? 'On this phone: save the QR code, then pick it from the gallery in your UPI app. Or pay to the ID.' : 'Scan with any UPI app')}</p>
+                {onPhone() && (
+                  <button className="jv-reset jv-go" onClick={() => void saveQr().then(() => setUpiSaid('Saved to your gallery.')).catch((e) => setUpiSaid(errorText(e)))}>
+                    Download QR
+                  </button>
+                )}
+                <button className="jv-reset" onClick={() => void navigator.clipboard.writeText(UPI).then(() => setUpiSaid(`Copied: ${UPI}`)).catch(() => setUpiSaid(UPI))}>
+                  Copy UPI ID
+                </button>
+              </article>
+              <article>
+                <small>Outside India · crypto</small>
+                <h3>USDT (ERC-20)</h3>
+                <img src="/support/usdt-erc20.png" alt="QR code for the USDT (ERC-20) address" />
+                <button className="jv-reset" onClick={() => void navigator.clipboard.writeText(USDT)}>
+                  Copy address
+                </button>
+              </article>
+            </div>
+            <p className="jv-support-foot">
+              Supporters join the{' '}
+              <a href={`https://${REPO}#hall-of-fame`} target="_blank" rel="noopener noreferrer">
+                Hall of fame ♥
+              </a>
+              . Built by one human, mostly at 3 AM; Dhiyami stays free either way.{' '}
+              <button className="jv-later" onClick={closeSupport}>
+                Maybe later
+              </button>
+            </p>
+          </section>
+        </div>
+      )}
+      {setup && <PhoneSetup step={setup} onStep={setSetup} link={phoneLink} onSave={savePhoneLink} onScan={() => (setVision(false), setScan(true))} onClose={closeSetup} />}
+      {scan && (
+        <PhoneScan
+          onExit={() => setScan(false)}
+          onLink={(l) => {
+            setScan(false);
+            savePhoneLink({ ...phoneLink, ...l, standalone: false });
+            if (setup) closeSetup();
+          }}
+        />
+      )}
+      {showSettings && onPhone() && (
+        <PhoneSettings
+          page={settingsPage}
+          onPage={goSettings}
+          settings={settings}
+          update={update}
+          onReset={() => (update(DEFAULTS), setLook(DEFAULTS.look))}
+          onLook={(l, orb) => (update({ look: l, orb }), setLook(l))}
+          accents={ACCENTS}
+          pcVoices={KOKORO_VOICES}
+          phoneVoices={voices}
+          link={phoneLink}
+          linked={link === 'synced'}
+          onLink={setPhoneLink}
+          onSave={savePhoneLink}
+          onScan={() => (setVision(false), setScan(true))}
+          onForget={() => (forgetPcKeys(), savePhoneLink({ ...phoneLink, address: '', key: '', standalone: true, paid: '' }))}
+          adhd={adhdMode}
+          onAdhd={toggleAdhdMode}
+          supporter={supporter}
+          onKey={addKey}
+          onSupport={() => (setShowSettings(false), setSupport(true))}
+          updates={updates}
+        />
+      )}
+      {showSettings && !onPhone() && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
           <aside className="jv-drawer" role="dialog" aria-label="dhiyami settings" onClick={(e) => e.stopPropagation()}>
             <div className="jv-drawer-head">
@@ -2425,54 +3114,67 @@ export function DhiyamiPage() {
             </fieldset>
 
             <label>
-              Look
-              <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
-                <option value="orb">Orb</option>
-                <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
-              </select>
+              <span>Look</span>
+              <Tip text="How Dhiyami looks on screen: the orb, or the full-screen humanoid sentinel.">
+                <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
+                  <option value="orb">Orb</option>
+                  <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Core
-              <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
-                <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
-                <option value="classic">Classic web (lighter, no WebGL)</option>
-              </select>
+              <span>Core</span>
+              <Tip text="The orb renderer. Neural orb is the WebGL particle cloud; Classic web is lighter and needs no WebGL.">
+                <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
+                  <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
+                  <option value="classic">Classic web (lighter, no WebGL)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Brain
-              <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="dhiyami-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
-              </select>
+              <span>Brain</span>
+              <Tip text="Cloud first asks the free cloud router first and falls back to the local Ollama model. Local only never sends your prompt off this PC (slower).">
+                <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
+                  <option value="dhiyami-free">Cloud first (fast, free, auto-fallback)</option>
+                  <option value="qwen3.5:2b">Local only (private, slower)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Speech recognition
-              <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
-                <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
-                <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
-              </select>
+              <span>Speech recognition</span>
+              <Tip text="How your speech becomes text. Instant uses the browser recognizer (fast, audio goes to Microsoft/Google). Private runs Whisper locally (2–4 s slower, nothing leaves this PC).">
+                <select value={settings.ears} onChange={(e) => update({ ears: e.target.value as Settings['ears'] })}>
+                  <option value="browser">Instant (browser, live captions; audio goes to Microsoft/Google)</option>
+                  <option value="whisper">Private (local Whisper, ~2–4 s slower)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Language you speak
-              <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
-                <option value="en-IN">English (India)</option>
-                <option value="en-GB">English (UK)</option>
-                <option value="en-US">English (US)</option>
-                <option value="hi-IN">Hindi (dhiyami replies in Hindi)</option>
-              </select>
+              <span>Language you speak</span>
+              <Tip text="The language you speak to Dhiyami in. Hindi makes Dhiyami reply in Hindi.">
+                <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
+                  <option value="en-IN">English (India)</option>
+                  <option value="en-GB">English (UK)</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="hi-IN">Hindi (Dhiyami replies in Hindi)</option>
+                  <option value="pt-BR">Português (Brasil)</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
-              Voice engine
-              <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="dhiyami">Dhiyami Neural (Human, Internet IDs &amp; Voice Clones)</option>
-                <option value="browser">Instant (browser neural voices)</option>
-                <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
-              </select>
+              <span>Voice engine</span>
+              <Tip text="How Dhiyami sounds. Dhiyami Neural uses her human, internet voice IDs and cloned voices; browser is instant neural voices, Kokoro is local (~3 s per sentence, private).">
+                <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
+                  <option value="dhiyami">Dhiyami Neural (Human, Internet IDs &amp; Voice Clones)</option>
+                  <option value="browser">Instant (browser neural voices)</option>
+                  <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                </select>
+              </Tip>
             </label>
 
             <button
@@ -2519,11 +3221,13 @@ export function DhiyamiPage() {
             </label>
 
             <label>
-              Replies
-              <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
-                <option value="short">Short and snappy</option>
-                <option value="detailed">Detailed</option>
-              </select>
+              <span>Replies</span>
+              <Tip text="How long Dhiyami's spoken answers are: short and snappy, or detailed.">
+                <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
+                  <option value="short">Short and snappy</option>
+                  <option value="detailed">Detailed</option>
+                </select>
+              </Tip>
             </label>
 
             <label>
@@ -2542,8 +3246,10 @@ export function DhiyamiPage() {
             </label>
 
             <label className="jv-check">
-              <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-              Interrupt dhiyami by talking over it (best with headphones)
+              <Tip text="While Dhiyami is speaking, start talking to interrupt it. Works best with headphones.">
+                <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
+              </Tip>
+              <span>Interrupt Dhiyami by talking over it (best with headphones)</span>
             </label>
 
             <label>
@@ -2552,13 +3258,20 @@ export function DhiyamiPage() {
             </label>
 
             <label className="jv-check">
-              <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-              Say “dhiyami” to start (follow-ups within 30 s don’t need it)
+              <Tip text="Dhiyami starts listening on its own after each reply, without pressing Space or the mic button.">
+                <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
+              </Tip>
+              <span>Hands-free (start listening automatically without pressing Space)</span>
             </label>
-
+            <label className="jv-check">
+              <Tip text="Only start listening when you say “Dhiyami”. Follow-up questions within 30 seconds don’t need it again.">
+                <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
+              </Tip>
+              <span>Say “Dhiyami” to start (follow-ups within 30 s don’t need it)</span>
+            </label>
             <label className="jv-check">
               <input type="checkbox" checked={adhdMode} onChange={(e) => toggleAdhdMode(e.target.checked)} />
-              Focus / ADHD concise replies (short direct answers)
+              <span>ADHD mode (short answers, the next step first, one step at a time)</span>
             </label>
 
             <fieldset>
@@ -2591,62 +3304,42 @@ export function DhiyamiPage() {
             </fieldset>
             <fieldset>
               <legend>Phone</legend>
-              {onPhone() ? (
-                <>
-                  <label>
-                    PC address (Tailscale)
-                    <input value={phoneLink.address} onChange={(e) => setPhoneLink({ ...phoneLink, address: e.target.value })} placeholder="https://my-pc.tail1234.ts.net" />
-                  </label>
-                  <label>
-                    Pairing key (from the PC)
-                    <input type="password" value={phoneLink.key} onChange={(e) => setPhoneLink({ ...phoneLink, key: e.target.value })} />
-                  </label>
-                  <label>
-                    Standalone: cloud API address
-                    <input value={phoneLink.cloudBase} onChange={(e) => setPhoneLink({ ...phoneLink, cloudBase: e.target.value })} />
-                  </label>
-                  <label>
-                    Standalone: cloud API key
-                    <input type="password" value={phoneLink.cloudKey} onChange={(e) => setPhoneLink({ ...phoneLink, cloudKey: e.target.value })} />
-                  </label>
-                  <label>
-                    Standalone: model
-                    <input value={phoneLink.cloudModel} onChange={(e) => setPhoneLink({ ...phoneLink, cloudModel: e.target.value })} />
-                  </label>
-                  <button className="jv-reset" onClick={() => (saveLink(phoneLink), void relink())}>
-                    Save and connect ({link === 'synced' ? 'linked' : 'not linked'})
-                  </button>
-                  <p className="jv-hint">Keys stay on this phone. The cloud key is used only when the PC is out of reach.</p>
-                </>
-              ) : (
-                <>
-                  <button
-                    className="jv-reset"
-                    onClick={() =>
-                      void fetch('/v1/dhiyami/phone', { method: 'POST', headers: authHeaders() })
-                        .then((r) => r.json())
-                        .then((d) => setPairing({ key: d.key, address: d.address }))
-                    }
-                  >
-                    Pair my phone
-                  </button>
-                  {pairing && (
-                    <p className="jv-hint jv-pair">
-                      PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
+              <button
+                className="jv-reset"
+                onClick={() =>
+                  void fetch('/v1/dhiyami/phone', { method: 'POST', headers: authHeaders() })
+                    .then((r) => r.json())
+                    .then(setPairing)
+                }
+              >
+                Pair my phone
+              </button>
+              {pairing && (
+                <p className="jv-hint jv-pair">
+                  {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: Dhiyami, Settings, Your PC, Linked to my PC, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
+                  PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
+                  <br />
+                  Pairing key: <code>{pairing.key}</code>
+                  {pairing.address && (
+                    <>
                       <br />
-                      Pairing key: <code>{pairing.key}</code>
-                      <br />
-                      Once, in a terminal on this PC: <code>tailscale serve --bg 8001</code>
-                    </p>
+                      {pairing.link.state === 'ready' && `This PC is ready for your phone (port ${pairing.port}).`}
+                      {pairing.link.state === 'allow' && <>Tailscale needs your OK once: <a href={pairing.link.url} target="_blank" rel="noreferrer">open its page</a>, allow it, then press Pair again.</>}
+                      {pairing.link.state === 'taken' && 'Another app already uses this PC’s Tailscale address, so Dhiyami left it alone. Your phone can’t connect until that app gives it up.'}
+                      {pairing.link.state === 'manual' && <>Once, in a terminal on this PC: <code>tailscale serve --bg {pairing.port}</code></>}
+                    </>
                   )}
-                  <button
-                    className="jv-reset"
-                    onClick={() => void fetch('/v1/dhiyami/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
-                  >
-                    Unpair all phones
-                  </button>
-                </>
+                </p>
               )}
+              <button
+                className="jv-reset"
+                onClick={() => void fetch('/v1/dhiyami/phone', { method: 'DELETE', headers: authHeaders() }).then(() => setPairing(null))}
+              >
+                Unpair all phones
+              </button>
+              <p className="jv-hint">
+                Unpairing blocks phones from this PC, but AI keys already copied stay on the phone. If a phone is lost, replace your AI keys.
+              </p>
             </fieldset>
             <fieldset>
               <legend>Supporter</legend>
@@ -2666,7 +3359,7 @@ export function DhiyamiPage() {
                       spellCheck={false}
                     />
                   </label>
-                  <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey()}>
+                  <button className="jv-reset" disabled={!supKey.trim()} onClick={() => void addKey(supKey)}>
                     Add key
                   </button>
                   <p className="jv-hint">
@@ -2684,13 +3377,47 @@ export function DhiyamiPage() {
             </button>
           </aside>
         </div>
-      )
-      }
-    </div >
+      )}
+      <UpdateSheet s={updates} />
+      {showNews && <WhatsNew notes={news} onClose={closeNews} />}
+    </div>
   );
 }
 
 /** A labelled glowing bar; `spark` draws a history line in it, `mini` is the folded chip. */
+/** What the brain is, said the way the user configured it: a model name when the PC
+ * answers, the provider when the cloud does, and nothing at all when neither does. */
+function brainName(h: { mode: string; provider: string | null; local_model: string | null }): string {
+  if (h.mode === 'none') return 'none';
+  const local = h.local_model ?? 'local model';
+  return h.mode === 'local' ? local : h.mode === 'hybrid' ? `${h.provider ?? 'Cloud'} + ${local}` : (h.provider ?? 'Cloud');
+}
+
+/** The chip and the status line share these two words for the mode. */
+function modeName(mode: string): string {
+  return mode === 'local' ? 'local only' : mode === 'none' ? 'no brain' : mode;
+}
+
+function micName(status: string): string {
+  return status === 'ok' ? 'ok' : status === 'problem' ? 'problem' : 'not reporting';
+}
+
+/** The long version of the status line, for the tooltip: what to do about each part. */
+function healthTitle(h: { mode: string; omniroute: { status: string }; ollama: { status: string }; mic: { status: string } }): string {
+  const parts = [
+    h.mode === 'local'
+      ? 'Local only: answers come from this PC right now.'
+      : h.mode === 'none'
+        ? 'No brain: start Ollama with a model pulled, or add a free AI key.'
+        : `Mode: ${modeName(h.mode)}.`,
+  ];
+  if (h.ollama.status === 'down') parts.push('Ollama is not running: the offline model cannot answer.');
+  if (h.ollama.status === 'empty') parts.push('Ollama is running but has no models: run ollama pull.');
+  if (h.omniroute.status === 'down') parts.push('OmniRoute is not answering: the cloud cannot answer through it.');
+  if (h.mic.status === 'problem') parts.push('The microphone reported a problem: see desktop.log.');
+  return parts.join(' ');
+}
+
 /** "45s", "12m 5s", "3h 20m" for the Uptime row. */
 function uptime(s: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
@@ -2748,6 +3475,30 @@ const CSS = `
   background-size:56px 56px;mask-image:radial-gradient(ellipse at center,#000 25%,transparent 75%)}
 .jv-credit{display:block;margin-top:6px;font:11px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.08em;color:var(--muted);text-decoration:none;opacity:.8}
 .jv-credit:hover{color:var(--acc);opacity:1}
+.jv-deps{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font:11px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.jv-deps span{white-space:nowrap}
+.jv-deps .ok{color:var(--acc)}
+.jv-deps .off{color:var(--muted);opacity:.8}
+.jv-deps .bad{color:#ff6b5e}
+.jv-support{width:min(860px,calc(100% - 32px));max-height:calc(100% - 32px);overflow-y:auto;gap:10px;padding:18px 24px;color:var(--text);text-align:center}
+.jv-support-top{display:flex;justify-content:space-between;align-items:center;text-align:left}.jv-support-top small{letter-spacing:.18em;color:var(--acc);font:600 11px "Cascadia Mono",Consolas,monospace}
+
+
+.jv-support h2{margin:4px 0 0;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+.jv-support-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:6px}
+.jv-support-cards article{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.jv-support-cards small{align-self:flex-start;color:var(--acc);font:600 10px "Cascadia Mono",Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+.jv-support-cards h3{margin:0;font-size:15px}.jv-support-cards p{margin:0;font-size:12px;color:var(--muted)}
+.jv-support-cards img{width:120px;height:120px;border-radius:6px}.jv-support-cards code{word-break:break-all;font-size:10px;opacity:.85}
+.jv-support-foot{margin:4px 0 0;font-size:11px;color:var(--muted)}
+.jv-wrapped{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.jv-wrapped div{border:1px solid var(--line);border-radius:12px;padding:12px;opacity:0;transform:translateY(12px);animation:jv-rise .6s forwards}
+.jv-wrapped div:nth-child(2){animation-delay:.3s}.jv-wrapped div:nth-child(3){animation-delay:.6s}
+.jv-wrapped big{display:block;font:800 32px/1.1 "Segoe UI",sans-serif;background:linear-gradient(90deg,var(--acc),color-mix(in srgb,var(--acc) 55%,#fff));-webkit-background-clip:text;background-clip:text;color:transparent}.jv-wrapped small{color:var(--muted);font-size:12px}
+@keyframes jv-rise{to{opacity:1;transform:none}}
+.jv-support .jv-punch{margin:6px 0 2px;font:600 19px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:.01em;text-transform:none;color:var(--text)}
+.jv-cuppa{display:inline-block;min-width:3.4em;color:color-mix(in srgb,var(--acc) 55%,#fff);animation:jv-rise .3s forwards;opacity:0;transform:translateY(6px)}
+.jv-support-foot a{color:color-mix(in srgb,var(--acc) 55%,#fff)}.jv-later{background:none;border:none;color:var(--muted);text-decoration:underline dotted;cursor:pointer;font:inherit}
+.jv-support-cards .jv-reset{height:auto;padding:8px 16px;white-space:nowrap;text-decoration:none;font-size:13px;margin-top:auto}
 .jv-pair code{user-select:all;word-break:break-all;color:var(--acc)}
 .jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:radial-gradient(circle at center,color-mix(in srgb,var(--acc) 11%,var(--bg)),var(--bg) 68%);pointer-events:none;animation:jv-splash 2.6s ease forwards}
 .jv-splash .jv-url{text-transform:none;letter-spacing:.1em}
@@ -2857,11 +3608,29 @@ const CSS = `
 .jv-clock{display:flex;flex-direction:column;align-items:flex-end;margin-right:8px;font-family:"Cascadia Mono",Consolas,monospace}
 .jv-clock span{font-size:22px;letter-spacing:.06em}
 .jv-clock small{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.15em}
+/* Blue keeps "this PC answers" distinct from the accent red used for actions;
+   green is a reachable cloud, amber is both (cloud first, local behind it). */
+.jv-mode{--mode:#7aa2ff;padding:6px 10px;border:1px solid color-mix(in srgb,var(--mode) 55%,transparent);
+  border-radius:999px;background:color-mix(in srgb,var(--mode) 12%,transparent);color:var(--mode);
+  font:600 11px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap}
+.jv-mode-hybrid{--mode:#f0b429}
+.jv-mode-cloud{--mode:#4ade80}
 .jv-icon{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;transition:background .2s,border-color .2s}
 .jv-icon:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 14%,transparent);border-color:var(--acc)}
 .jv-icon:disabled{opacity:.4;cursor:default}
 .jv button:focus-visible,.jv input:focus-visible,.jv select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .jv-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 24px;pointer-events:none}
+/* One banner, between the header and the stage, only while the server is refusing: it
+   names the fix instead of repeating the failure for every poll. It sits in the flow
+   rather than on top of the HUD so it can never cover the transcript or the core; the
+   stacking context only matters in a window squashed shorter than the core is tall, where
+   the core overflows its stage upwards and the message must still be the thing on top.
+   Amber, not red: nothing has been lost yet. */
+.jv-dead{position:relative;z-index:5;flex:none;align-self:center;margin:2px 24px 0;max-width:min(680px,calc(100% - 48px));
+  padding:9px 14px;border:1px solid color-mix(in srgb,#f0b429 55%,transparent);border-radius:10px;
+  background:color-mix(in srgb,#f0b429 14%,#12040a);color:var(--text);font-size:13px;text-align:center}
+.jv-dead b{color:#f0b429}
+.jv-dead code{margin-left:4px;padding:1px 5px;border-radius:5px;background:rgba(0,0,0,.35);font:12px "Cascadia Mono",Consolas,monospace}
 .jv-panel{display:flex;flex-direction:column;min-height:0;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 7%,transparent),transparent 45%),var(--panel);backdrop-filter:blur(10px) saturate(1.2);box-shadow:0 10px 40px rgba(0,0,0,.45),inset 0 1px 0 color-mix(in srgb,var(--acc) 18%,transparent);position:relative;transition:padding .3s ease,box-shadow .3s ease}
 .jv-panel::before,.jv-panel::after{content:"";position:absolute;width:14px;height:14px;border-color:var(--acc);border-style:solid}
 .jv-panel::before{top:-1px;left:-1px;border-width:2px 0 0 2px;border-top-left-radius:14px}
@@ -2909,14 +3678,16 @@ const CSS = `
 .jv-icon-on{color:#fff;background:var(--acc)}
 .jv-vision-full{background:transparent}
 .jv-vision-full .jv-grid,.jv-vision-full .jv-humanoid{display:none}
-.jv-vision-full .jv-stage{pointer-events:none}
+.jv-vision-full .jv-stage{pointer-events:none;flex-direction:column;justify-content:flex-end;gap:14px;padding-bottom:14px}
 .jv-vision-full .jv-stage>*{pointer-events:auto}
 .jv-vision-full .jv-core,.jv-vision-full .jv-panel,.jv-vision-full .jv-right,.jv-vision-full .jv-live,.jv-vision-full .jv-credit,.jv-vision-full .jv-sub{display:none}
-.jv-vision-full .jv-core-wrap{align-self:end;margin-bottom:6px}
+.jv-vision-full .jv-stage .jv-core-wrap{align-self:center;margin-bottom:6px}
 .jv-vision-full .jv-status{background:rgba(0,0,0,.55);padding:6px 12px;border-radius:999px}
+.jv-vision-full .jv-captions{pointer-events:none}
+.jv-vision-full .jv-vis-help{bottom:104px}
 .jv-vision-mini>:not(.jv-vis){display:none!important}
-.jv-captions{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:2;width:min(760px,86vw);
-  display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;text-align:center}
+.jv-captions{z-index:2;width:min(760px,86vw);display:flex;flex-direction:column;gap:6px;align-items:center;
+  pointer-events:none;text-align:center}
 .jv-cap{margin:0;padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.62);color:#fff;font-size:17px;line-height:1.4;
   max-height:5.6em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
 .jv-cap-user{font-size:14px;color:rgba(255,255,255,.75)}
@@ -3010,6 +3781,15 @@ const CSS = `
 .jv-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
 .jv-listening .jv-dot,.jv-speaking .jv-dot{animation:jv-blink 1.2s ease-in-out infinite}
 .jv-bar{position:relative;display:flex;gap:10px;align-items:center;width:min(760px,calc(100% - 32px));margin:0 auto 22px;padding:8px;border:1px solid var(--line);border-radius:16px;background:var(--panel);backdrop-filter:blur(6px)}
+.jv-tools{position:absolute;bottom:calc(100% + 8px);left:0;right:0;max-height:min(420px,50vh);overflow-y:auto;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#061118;z-index:9;text-align:left}
+.jv-tools h3{margin:10px 0 4px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--acc)}
+.jv-tools section>div{display:flex;align-items:center;gap:10px}
+.jv-tools section>div>button{flex:1;min-width:0;display:flex;gap:10px;align-items:baseline;padding:6px 4px;border:0;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.jv-tools section>div>button:hover:not(:disabled),.jv-tools section>div>button:focus-visible{background:var(--panel)}
+.jv-tools b{flex:none;font-size:13px}
+.jv-tools span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:var(--muted)}
+.jv-tools .off{opacity:.45}
+.jv-tools input[type=checkbox]{flex:none;width:16px;height:16px}
 .jv-bar input{flex:1;min-width:0;height:44px;padding:0 12px;border:0;background:transparent;color:var(--text);font:16px/1 inherit}
 .jv-bar input::placeholder{color:var(--muted)}
 .jv-bar input:focus-visible{outline:none}
@@ -3066,10 +3846,28 @@ const CSS = `
 .jv-voice li.next{border-color:color-mix(in srgb,var(--acc) 60%,transparent)}
 .jv-voice li.rec{border-color:var(--acc);box-shadow:0 0 16px color-mix(in srgb,var(--acc) 35%,transparent)}
 .jv-voice li.ok .jv-icon{color:#4ade80}
+.jv-tip{position:relative;display:inline-flex}
+.jv-tip-bubble{position:absolute;z-index:60;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%) translateY(4px);width:max-content;max-width:260px;padding:8px 12px;border:1px solid var(--acc);border-radius:9px;background:#0a0305;color:var(--text);font:13px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;font-weight:400;letter-spacing:0;text-transform:none;text-align:left;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .15s ease,transform .15s ease,visibility .15s;box-shadow:0 8px 26px rgba(0,0,0,.55)}
+.jv-tip:hover>.jv-tip-bubble,.jv-tip:has(:focus-visible)>.jv-tip-bubble{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
+.jv-tip-bottom>.jv-tip-bubble{top:calc(100% + 10px);bottom:auto;transform:translateX(-50%) translateY(-4px)}
+.jv-tip-bottom:hover>.jv-tip-bubble,.jv-tip-bottom:has(:focus-visible)>.jv-tip-bubble{transform:translateX(-50%) translateY(0)}
+.jv-tip-left>.jv-tip-bubble{left:auto;right:calc(100% + 10px);top:50%;bottom:auto;transform:translateX(4px) translateY(-50%)}
+.jv-tip-left:hover>.jv-tip-bubble,.jv-tip-left:has(:focus-visible)>.jv-tip-bubble{transform:translateX(0) translateY(-50%)}
+.jv-tip-right>.jv-tip-bubble{left:calc(100% + 10px);top:50%;bottom:auto;transform:translateX(-4px) translateY(-50%)}
+.jv-tip-right:hover>.jv-tip-bubble,.jv-tip-right:has(:focus-visible)>.jv-tip-bubble{transform:translateX(0) translateY(-50%)}
+.jv-drawer label{position:relative}
+.jv-drawer .jv-tip{display:flex;flex-direction:column;gap:8px;position:static}
+.jv-drawer .jv-check .jv-tip{flex-direction:row;align-items:center;gap:12px}
+.jv-drawer .jv-tip-bubble{max-width:240px}
 .jv-voice-line{flex:1;min-width:0;color:var(--text)}
 .jv-voice-rec{width:100%;color:var(--acc);animation:jv-blink 1s infinite}
 .jv-voice-actions{display:flex;gap:10px}
+.jv-voice-wait{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
 .jv-voice-status{min-height:1.5em;color:var(--text)!important}
+/* The error panel is written against the app's theme tokens, which follow the OS
+   theme; on the always-dark HUD that is black text on black in light mode. Inside
+   .jv it reads the page's own colours instead. */
+.jv .jv-error{--color-text:var(--text);--color-text-secondary:var(--muted);--color-bg-tertiary:rgba(0,0,0,.45);--color-border:var(--line)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @keyframes jv-rot{to{transform:rotate(360deg)}}
 @keyframes jv-blink{50%{opacity:.35}}
