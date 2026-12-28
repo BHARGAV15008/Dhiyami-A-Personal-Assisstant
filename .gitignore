@@ -11,10 +11,12 @@ build/
 *.egg
 pip-wheel-metadata/
 
-# Virtual environments
+# Virtual environments & local shell config
 .venv/
 venv/
 env/
+.envrc
+.direnv/
 
 # IDE
 .idea/
@@ -72,6 +74,7 @@ cloud-keys.env
 # Keys, certificates, keystores & cloud credentials
 *.pem
 *.key
+*.p8
 *.p12
 *.pfx
 *.jks
@@ -79,6 +82,9 @@ cloud-keys.env
 *.crt
 *.cer
 *.der
+*.mobileprovision
+*.provisionprofile
+*.ppk
 *.ovpn
 id_rsa
 id_rsa.*
@@ -88,19 +94,28 @@ id_ecdsa
 id_ecdsa.*
 secrets/
 **/secrets/
+secrets.*
+**/secrets.*
 credentials.json
 **/credentials.json
 client_secret*.json
 *service-account*.json
 *service_account*.json
+application_default_credentials.json
 google-services.json
 GoogleService-Info.plist
 keystore.properties
+key.properties
+signing.properties
 phone.key
 **/phone.key
 .npmrc
 .pypirc
 .netrc
+token.json
+tokens.json
+auth.json
+cookies.txt
 
 # Private exports, local transcripts & internal notes (never publish)
 CONVERSATION_HISTORY.md
@@ -231,7 +246,25 @@ minion_logs/
 *.dhiyami-debug.json
 dhiyami-debug.*.json
 
-# Android Gradle / build outputs
+# Cloud & infrastructure state (may contain credentials or internal topology)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+.aws/
+.azure/
+.gcloud/
+.config/gcloud/
+.kube/
+*.kubeconfig
+
+# Android Gradle / signing / build outputs
+.gradle/
+.cxx/
+.kotlin/
+local.properties
 android/.gradle/
 android/.cxx/
 android/local.properties
@@ -239,6 +272,10 @@ android/build/
 android/app/build/
 android/*.apk
 android/*.aab
+android/src-tauri/target/
 *.apk
 *.aab
 *.ipa
+*.idsig
+*.dSYM/
+*.xcarchive/
