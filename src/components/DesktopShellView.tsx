@@ -775,8 +775,8 @@ export function DesktopShellView({
                   Status: {bridgeStatus.connected ? `Connected (${bridgeStatus.os} · ${bridgeStatus.screenWidth}×${bridgeStatus.screenHeight})` : 'Not connected (Browser-only Air Cursor active)'}
                 </p>
                 <pre className="mt-2 overflow-x-auto rounded bg-slate-900 p-2.5 font-mono text-[11px] text-slate-200">
-{`pip install pyautogui flask flask-cors
-python dhiyami_pc_bridge.py`}
+{`Auto-started by Dhiyami — nothing to install.
+Manual (optional): python3 scripts/dhiyami_pc_bridge.py`}
                 </pre>
               </div>
 

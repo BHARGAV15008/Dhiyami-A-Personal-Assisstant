@@ -153,6 +153,7 @@ import {
   isManagedSecretName,
   secretsStore,
 } from './server/secretsStore';
+import { pcBridgeManager } from './server/pcBridgeManager';
 import {
   appCache,
   appObservability,
@@ -3871,26 +3872,29 @@ app.post('/api/pilot/plan', async (req, res) => {
 });
 
 app.get('/api/pc/bridge-status', async (_req, res) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 550);
-  try {
-    const r = await fetch('http://127.0.0.1:47821/health', { signal: controller.signal });
-    if (!r.ok) {
-      res.json({ connected: false });
-      return;
-    }
-    const data = (await r.json()) as { os?: string; screenWidth?: number; screenHeight?: number };
-    res.json({
-      connected: true,
-      os: data.os ?? 'desktop',
-      screenWidth: data.screenWidth ?? 0,
-      screenHeight: data.screenHeight ?? 0,
-    });
-  } catch {
-    res.json({ connected: false });
-  } finally {
-    clearTimeout(timer);
+  res.json(await pcBridgeManager.status(true));
+});
+
+// Ensure (auto-start) the loopback hand-control bridge so gestures drive the
+// real OS pointer across every window, not just inside this browser tab.
+app.post('/api/pc/bridge/start', async (_req, res) => {
+  res.json(await pcBridgeManager.ensureRunning());
+});
+
+// Server-side proxy: the browser never needs the bridge pairing token.
+app.post('/api/pc/bridge/action', async (req, res) => {
+  const schema = z.object({
+    action: z.string().min(1).max(64),
+    nx: z.number().min(0).max(1).optional(),
+    ny: z.number().min(0).max(1).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: formatZodError(parsed.error) });
+    return;
   }
+  const { status, body } = await pcBridgeManager.forwardAction(parsed.data);
+  res.status(status).json(body);
 });
 
 // Unknown API route & global error handler (always return clean JSON for /api/*)
@@ -3968,6 +3972,7 @@ async function startServer() {
     shuttingDown = true;
     console.log(`Received ${signal}, shutting down Dhiyami cleanly...`);
     stopIdleLearnScheduler();
+    pcBridgeManager.stop();
     try {
       persist();
     } catch {

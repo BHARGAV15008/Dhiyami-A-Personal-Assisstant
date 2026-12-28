@@ -349,6 +349,17 @@ export interface SecretsStatusResponse {
   };
 }
 
+export interface PcBridgeStatus {
+  connected: boolean;
+  managed: boolean;
+  backend?: string;
+  os?: string;
+  screenWidth?: number;
+  screenHeight?: number;
+  error?: string | null;
+  pid?: number;
+}
+
 export interface AgentDefinition {
   id: string;
   name: string;

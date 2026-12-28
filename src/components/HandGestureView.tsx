@@ -27,6 +27,8 @@ import {
   type LiveHandSnapshot,
 } from '../hooks/useHandGestureController';
 import { GestureDemoStage, GestureSymbol } from './GestureSymbol';
+import { api } from '../api';
+import type { PcBridgeStatus } from '../../shared/types';
 
 interface HandGestureViewProps {
   config: HandGestureConfig;
@@ -89,6 +91,26 @@ export function HandGestureView({
   const [demoGesture, setDemoGesture] = useState<HandGestureId>('index_up');
   const [gestureFilter, setGestureFilter] = useState<GestureFilterKind>('all');
   const [showLiveDemoDrawer, setShowLiveDemoDrawer] = useState(false);
+  const [bridge, setBridge] = useState<PcBridgeStatus | null>(null);
+
+  // Poll the OS hand-control bridge so "System-wide" status is always live.
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const next = config.pcBridgeEnabled ? await api.ensurePcBridge() : await api.getPcBridgeStatus();
+        if (!cancelled) setBridge(next);
+      } catch {
+        if (!cancelled) setBridge({ connected: false, managed: false });
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [config.pcBridgeEnabled]);
 
   useEffect(() => {
     if (previewVideoRef.current && stream && previewVideoRef.current.srcObject !== stream) {
@@ -649,9 +671,42 @@ export function HandGestureView({
                       onChange={(e) => setConfig((c) => ({ ...c, pcBridgeEnabled: e.target.checked }))}
                       className="h-3.5 w-3.5 accent-cyan-600"
                     />
-                    PC Bridge
+                    System-wide
                   </span>
                 </label>
+              </div>
+
+              {/* System-wide bridge status */}
+              <div
+                className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[11px] ${
+                  bridge?.connected
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    bridge?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  }`}
+                />
+                <span className="font-medium">
+                  {bridge?.connected
+                    ? `System-wide control active — ${
+                        bridge.backend ?? bridge.os ?? 'bridge'
+                      } · ${bridge.screenWidth ?? 0}×${bridge.screenHeight ?? 0}`
+                    : config.pcBridgeEnabled
+                      ? (bridge?.error || 'Starting system-wide bridge…')
+                      : 'System-wide control off — gestures only work inside this tab.'}
+                </span>
+                {!config.pcBridgeEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setConfig((c) => ({ ...c, pcBridgeEnabled: true }))}
+                    className="ml-auto shrink-0 rounded-md border border-amber-300 bg-white/70 px-2 py-0.5 font-semibold text-amber-900 hover:bg-white dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100"
+                  >
+                    Enable system-wide
+                  </button>
+                )}
               </div>
 
               {onZoomChange && (
@@ -690,7 +745,7 @@ export function HandGestureView({
                 download="dhiyami_pc_bridge.py"
                 className="inline-block text-[11px] font-medium text-cyan-700 hover:underline dark:text-cyan-400"
               >
-                Download optional laptop PC bridge script (move cursor, click, drag, zoom, cut/copy/paste in external OS apps)
+                System-wide gestures run automatically via the built-in bridge helper. Advanced: download the script for manual setup or another laptop.
               </a>
             </div>
           </div>

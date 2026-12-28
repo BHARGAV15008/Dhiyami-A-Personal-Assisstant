@@ -190,8 +190,7 @@ export function WorkspaceModal({ open, onClose, onStateRestored, onToast }: Work
     }
   };
 
-  const installCmd = 'pip install pyautogui flask flask-cors';
-  const runCmd = 'python dhiyami_pc_bridge.py';
+  const runCmd = 'python3 scripts/dhiyami_pc_bridge.py';
 
   return (
     <div
@@ -425,7 +424,7 @@ export function WorkspaceModal({ open, onClose, onStateRestored, onToast }: Work
                   <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                     {bridge?.connected
                       ? `${bridge.os ?? 'Desktop'} (${bridge.screenWidth ?? 0} × ${bridge.screenHeight ?? 0}) on 127.0.0.1:47821`
-                      : 'Optional helper for controlling apps outside the browser with hand gestures.'}
+                      : 'Dhiyami auto-starts this loopback helper so hand gestures control your whole desktop (cursor, clicks, drag, shortcuts) outside the browser too.'}
                   </p>
                 </div>
                 <button
@@ -459,28 +458,18 @@ export function WorkspaceModal({ open, onClose, onStateRestored, onToast }: Work
 
                 <li className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
                   <p className="font-semibold text-slate-900 dark:text-slate-100">
-                    2. Install Python dependencies
+                    2. Automatic start (no install needed)
                   </p>
-                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 font-mono text-[11px] text-slate-100">
-                    <span className="truncate">{installCmd}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy('install', installCmd)}
-                      aria-label="Copy install command"
-                      className="shrink-0 text-slate-400 hover:text-white"
-                    >
-                      {copiedCmd === 'install' ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                    Dhiyami starts and monitors the bridge itself with your system Python — no pip
+                    packages required on Linux (Sway/GNOME/KDE via uinput). Gesture actions are
+                    proxied by the app server, so no pairing token is needed.
+                  </p>
                 </li>
 
                 <li className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
                   <p className="font-semibold text-slate-900 dark:text-slate-100">
-                    3. Run on your laptop when needed
+                    3. Manual start (optional)
                   </p>
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 font-mono text-[11px] text-slate-100">
                     <span className="truncate">{runCmd}</span>

@@ -24,22 +24,41 @@ import {
 } from '../../shared/handGestures';
 import {
   BRIDGE_ACTION_URL,
+  BRIDGE_PROXY_URL,
   BRIDGE_TOKEN_STORAGE_KEY,
   buildBridgeHeaders,
 } from '../../shared/pcBridge';
 
-function postBridgeAction(payload: Record<string, unknown>): void {
+/**
+ * System-wide gesture actions go through the Dhiyami server proxy so the
+ * browser never needs the bridge pairing token. If a manually-started bridge
+ * with a different token is running, fall back to the direct loopback URL
+ * using a token the user may have saved in PC Bridge Setup.
+ */
+async function postBridgeAction(payload: Record<string, unknown>): Promise<void> {
+  try {
+    const res = await fetch(BRIDGE_PROXY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) return;
+  } catch {
+    // Server proxy unreachable — try the direct loopback bridge below.
+  }
   let token = '';
   try {
     token = localStorage.getItem(BRIDGE_TOKEN_STORAGE_KEY) ?? '';
   } catch {
     token = '';
   }
-  void fetch(BRIDGE_ACTION_URL, {
-    method: 'POST',
-    headers: buildBridgeHeaders(token),
-    body: JSON.stringify(payload),
-  }).catch(() => {});
+  if (token) {
+    void fetch(BRIDGE_ACTION_URL, {
+      method: 'POST',
+      headers: buildBridgeHeaders(token),
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
 }
 
 const STORAGE_KEY = 'dhiyami_gesture_config_v1';
@@ -238,14 +257,28 @@ export function drawHandSkeleton(
   drawHandSkeletons(canvas, landmarks ? [landmarks] : [], mirror, activeGesture, 0);
 }
 
+const SYSTEM_CONTROL_MIGRATION_KEY = 'dhiyami_gesture_system_v1';
+
 function loadStoredConfig(): HandGestureConfig {
+  let config = createDefaultGestureConfig();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultGestureConfig();
-    return sanitizeGestureConfig(JSON.parse(raw));
+    if (raw) config = sanitizeGestureConfig(JSON.parse(raw));
   } catch {
-    return createDefaultGestureConfig();
+    config = createDefaultGestureConfig();
   }
+  // One-time migration: hand control now drives the whole OS, not just this
+  // tab. Enable system-wide delivery for existing configs (runs only once, so
+  // a later explicit opt-out is respected).
+  try {
+    if (!localStorage.getItem(SYSTEM_CONTROL_MIGRATION_KEY)) {
+      config = { ...config, pcBridgeEnabled: true, backgroundMode: true };
+      localStorage.setItem(SYSTEM_CONTROL_MIGRATION_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return config;
 }
 
 export function useHandGestureController(
@@ -260,7 +293,7 @@ export function useHandGestureController(
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const landmarkerRef = useRef<{ detectForVideo: (video: HTMLVideoElement, timestampMs: number) => { landmarks?: HandLandmark[][] }; close?: () => void } | null>(null);
+  const landmarkerRef = useRef<{ detectForVideo: (image: HTMLVideoElement | HTMLCanvasElement, timestampMs: number) => { landmarks?: HandLandmark[][] }; close?: () => void } | null>(null);
   const rafRef = useRef<number | null>(null);
   const bgWorkerRef = useRef<{ worker: Worker; url: string } | null>(null);
   const trackerRef = useRef(new GestureStabilityTracker());
@@ -278,6 +311,12 @@ export function useHandGestureController(
   const lastFrameTimeRef = useRef(0);
   const lastUiUpdateRef = useRef(0);
   const fpsWindowRef = useRef<number[]>([]);
+  // Background-tab frame capture: hidden tabs freeze <video>, so grab raw
+  // camera frames via ImageCapture into an offscreen canvas for MediaPipe.
+  const offCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastVideoTimeRef = useRef(-1);
+  const bgBitmapRef = useRef<ImageBitmap | null>(null);
+  const grabbingFrameRef = useRef(false);
 
   useEffect(() => {
     configRef.current = config;
@@ -355,6 +394,7 @@ export function useHandGestureController(
       URL.revokeObjectURL(bgWorkerRef.current.url);
       bgWorkerRef.current = null;
     }
+    releaseBackgroundFrames();
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
@@ -375,6 +415,75 @@ export function useHandGestureController(
     setErrorMessage(null);
   }, []);
 
+  /**
+   * Returns the freshest camera image for MediaPipe. While the tab is visible
+   * this is the <video> element itself; in background tabs the video freezes,
+   * so we grab hardware frames via ImageCapture into an offscreen canvas.
+   */
+  const acquireFrame = useCallback((): HTMLVideoElement | HTMLCanvasElement | null => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || !video.videoWidth) return null;
+
+    if (!document.hidden) {
+      if (video.currentTime === lastVideoTimeRef.current) return null;
+      lastVideoTimeRef.current = video.currentTime;
+      return video;
+    }
+
+    // Hidden tab: kick off an async hardware frame grab (fire-and-forget).
+    if (!grabbingFrameRef.current) {
+      const track = streamRef.current?.getVideoTracks()?.[0];
+      const ImgCap = (
+        window as unknown as {
+          ImageCapture?: new (track: MediaStreamTrack) => { grabFrame: () => Promise<ImageBitmap> };
+        }
+      ).ImageCapture;
+      if (track && track.readyState === 'live' && typeof ImgCap === 'function') {
+        grabbingFrameRef.current = true;
+        try {
+          const capture = new ImgCap(track);
+          void capture
+            .grabFrame()
+            .then((bmp) => {
+              bgBitmapRef.current?.close?.();
+              bgBitmapRef.current = bmp;
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              grabbingFrameRef.current = false;
+            });
+        } catch {
+          grabbingFrameRef.current = false;
+        }
+      }
+    }
+
+    const bitmap = bgBitmapRef.current;
+    if (!bitmap) return null;
+    let canvas = offCanvasRef.current;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      offCanvasRef.current = canvas;
+    }
+    const scale = Math.min(1, 320 / Math.max(1, bitmap.width), 240 / Math.max(1, bitmap.height));
+    canvas.width = Math.max(2, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(2, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    bgBitmapRef.current = null;
+    return canvas;
+  }, []);
+
+  const releaseBackgroundFrames = useCallback(() => {
+    bgBitmapRef.current?.close?.();
+    bgBitmapRef.current = null;
+    offCanvasRef.current = null;
+    lastVideoTimeRef.current = -1;
+    grabbingFrameRef.current = false;
+  }, []);
+
   const startLoop = useCallback(() => {
     const processFrame = (now: number) => {
       if (!streamRef.current) return;
@@ -386,11 +495,14 @@ export function useHandGestureController(
 
       const video = videoRef.current;
       const landmarker = landmarkerRef.current;
-      if (!video || !landmarker || video.readyState < 2) return;
+      if (!video || !landmarker) return;
+
+      const frame = acquireFrame();
+      if (!frame) return;
 
       let allDetected: HandLandmark[][] = [];
       try {
-        const res = landmarker.detectForVideo(video, now);
+        const res = landmarker.detectForVideo(frame, now);
         if (res.landmarks && res.landmarks.length > 0) {
           allDetected = res.landmarks.filter((h) => Array.isArray(h) && h.length >= 21);
         }
@@ -773,6 +885,12 @@ export function useHandGestureController(
       statusRef.current = 'active';
       setStatus('active');
       startLoop();
+
+      // Make sure the loopback OS bridge is alive so gestures control the
+      // entire desktop (cursor, clicks, drags, shortcuts) — not just this tab.
+      if (configRef.current.pcBridgeEnabled) {
+        void fetch('/api/pc/bridge/start', { method: 'POST' }).catch(() => {});
+      }
     } catch (err) {
       if (streamRef.current) {
         for (const t of streamRef.current.getTracks()) t.stop();
@@ -873,6 +991,7 @@ export function useHandGestureController(
         URL.revokeObjectURL(bgWorkerRef.current.url);
         bgWorkerRef.current = null;
       }
+      releaseBackgroundFrames();
       if (streamRef.current) {
         for (const track of streamRef.current.getTracks()) track.stop();
       }

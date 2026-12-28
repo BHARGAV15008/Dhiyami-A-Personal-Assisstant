@@ -1,5 +1,7 @@
 export const BRIDGE_TOKEN_STORAGE_KEY = 'dhiyami_bridge_token';
 export const BRIDGE_ACTION_URL = 'http://127.0.0.1:47821/action';
+/** Same-origin proxy: the Dhiyami server holds the pairing token, not the browser. */
+export const BRIDGE_PROXY_URL = '/api/pc/bridge/action';
 
 export function normalizeBridgeToken(raw: string): string {
   return raw.trim().replace(/\s+/g, '');

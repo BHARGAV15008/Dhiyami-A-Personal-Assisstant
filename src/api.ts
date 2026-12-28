@@ -31,6 +31,7 @@ import type {
   MemoryItem,
   ModelCardEntry,
   OperationalTask,
+  PcBridgeStatus,
   PlaybookReport,
   PortfolioProject,
   ReminderItem,
@@ -46,6 +47,7 @@ import type {
   WorkflowRunRecord,
 } from '../shared/types';
 import type { AgentBatchSummary } from '../shared/rules';
+import { BRIDGE_PROXY_URL } from '../shared/pcBridge';
 import type { LiveOsWindowsReport, PcDirectoryReport } from '../server/pcScanner';
 import type { ToolRunOutcome } from '../server/toolExecutor';
 
@@ -726,10 +728,15 @@ export const api = {
       counts: Record<string, number>;
     }>('/api/health'),
 
-  getPcBridgeStatus: () =>
-    request<{ connected: boolean; os?: string; screenWidth?: number; screenHeight?: number }>(
-      '/api/pc/bridge-status'
-    ),
+  getPcBridgeStatus: () => request<PcBridgeStatus>('/api/pc/bridge-status'),
+
+  ensurePcBridge: () => request<PcBridgeStatus>('/api/pc/bridge/start', { method: 'POST' }),
+
+  sendPcBridgeAction: (payload: { action: string; nx?: number; ny?: number }) =>
+    request<{ ok: boolean; action?: string }>(BRIDGE_PROXY_URL, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   importBackup: (payload: unknown) =>
     request<{
