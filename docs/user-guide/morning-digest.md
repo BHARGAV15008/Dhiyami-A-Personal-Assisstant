@@ -7,7 +7,7 @@ A personalized daily briefing that collects data from your connected services, s
 ### 1. Install and set up Dhiyami
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync --extra dev
 ```

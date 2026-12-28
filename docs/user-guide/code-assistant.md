@@ -7,7 +7,7 @@ An orchestrator agent with code execution, file I/O, and shell access. It can wr
 ### 1. Install and initialize
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync --extra dev
 dhiyami init --preset code-assistant --force

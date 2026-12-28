@@ -8,7 +8,7 @@
 | **Linux** | `curl -fsSL https://dhiyami.github.io/Dhiyami/install.sh \| bash` | [Linux install](linux.md) |
 | **WSL2 on Windows** | `curl -fsSL https://dhiyami.github.io/Dhiyami/install.sh \| bash` (run inside Ubuntu) | [WSL2 install](wsl2.md) |
 | **Native Windows** | `irm https://dhiyami.github.io/Dhiyami/install.ps1 \| iex` | [Native Windows install](windows-native.md) |
-| **Desktop GUI** | Download from the [latest release](https://github.com/dhiyami/Dhiyami/releases) | — |
+| **Desktop GUI** | Download from the [latest release](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases) | — |
 
 The bash and PowerShell installers do the same thing on their respective hosts. The rest of this page documents the bash installer in detail; the [native Windows guide](windows-native.md) is the equivalent reference for PowerShell.
 
@@ -26,7 +26,7 @@ model. **You don't need to install uv or any other prerequisite first.**
     This script is served straight from the project's own GitHub Pages site,
     so HTTPS always works. You may also see `https://dhiyami.ai/install.sh`
     referenced in older docs — that domain is community-operated and has had
-    intermittent TLS issues ([#337](https://github.com/dhiyami/Dhiyami/issues/337)).
+    intermittent TLS issues ([#337](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues/337)).
     The `dhiyami.github.io` URL above is the canonical one.
 
 About 3 minutes on a typical broadband connection. Type `dhiyami` to start chatting.
@@ -91,7 +91,7 @@ Local-first remains the default when no key is in env. Precedence is OpenRouter 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DHIYAMI_HOME` | `$HOME/.dhiyami` | Install location. |
-| `DHIYAMI_REPO_URL` | `https://github.com/dhiyami/Dhiyami.git` | Source repo for the clone step. |
+| `DHIYAMI_REPO_URL` | `https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git` | Source repo for the clone step. |
 
 ## Uninstall
 

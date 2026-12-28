@@ -15,7 +15,7 @@ Create the user and installation directory:
 ```bash
 sudo useradd --system --create-home --home-dir /opt/dhiyami dhiyami
 sudo -u dhiyami python3 -m venv /opt/dhiyami/.venv
-sudo -u dhiyami git clone https://github.com/dhiyami/Dhiyami.git /opt/dhiyami
+sudo -u dhiyami git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git /opt/dhiyami
 cd /opt/dhiyami/dhiyami && sudo -u dhiyami uv sync --extra server
 ```
 

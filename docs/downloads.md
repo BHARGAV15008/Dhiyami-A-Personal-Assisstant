@@ -17,7 +17,7 @@ processing happens on your local machine — the app connects to the backend you
 !!! info "Backend required"
     Start the backend before opening the desktop app. The quickstart script handles everything:
     ```bash
-    git clone https://github.com/dhiyami/Dhiyami.git && cd Dhiyami
+    git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git && cd Dhiyami
     ./scripts/quickstart.sh
     ```
 
@@ -25,15 +25,15 @@ processing happens on your local machine — the app connects to the backend you
 
 | Platform | Download | Notes |
 |----------|----------|-------|
-| macOS (Universal) | [:material-download: **dhiyami.dmg**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_universal.dmg) | Apple Silicon + Intel |
-| Windows (x64) | [:material-download: **dhiyami-setup.exe**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_x64-setup.exe) | Windows 10+ |
-| Windows (ARM64) | [:material-download: **dhiyami-arm64-setup.exe**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_arm64-setup.exe) | Windows 11 on ARM |
-| Linux (DEB) | [:material-download: **dhiyami.deb**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_amd64.deb) | Ubuntu, Debian |
-| Linux (RPM) | [:material-download: **dhiyami.rpm**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_x86_64.rpm) | Fedora, RHEL |
-| Linux (AppImage) | [:material-download: **dhiyami.AppImage**](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_amd64.AppImage) | Any distro |
+| macOS (Universal) | [:material-download: **dhiyami.dmg**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_universal.dmg) | Apple Silicon + Intel |
+| Windows (x64) | [:material-download: **dhiyami-setup.exe**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_x64-setup.exe) | Windows 10+ |
+| Windows (ARM64) | [:material-download: **dhiyami-arm64-setup.exe**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_arm64-setup.exe) | Windows 11 on ARM |
+| Linux (DEB) | [:material-download: **dhiyami.deb**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_amd64.deb) | Ubuntu, Debian |
+| Linux (RPM) | [:material-download: **dhiyami.rpm**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_x86_64.rpm) | Fedora, RHEL |
+| Linux (AppImage) | [:material-download: **dhiyami.AppImage**](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_amd64.AppImage) | Any distro |
 
 !!! tip "All releases"
-    Browse all versions on the [GitHub Releases](https://github.com/dhiyami/Dhiyami/releases) page.
+    Browse all versions on the [GitHub Releases](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases) page.
 
 ### macOS: "app is damaged" fix
 
@@ -70,7 +70,7 @@ The backend (Ollama, Python API server, inference) runs separately on your machi
 ### Build from source
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami/frontend
 npm install
 npm run tauri build
@@ -88,7 +88,7 @@ your machine and the frontend connects via `localhost`.
 ### One-command setup
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 ./scripts/quickstart.sh
 ```
@@ -108,7 +108,7 @@ If you prefer to run each step yourself:
 === "Step 1: Clone and install"
 
     ```bash
-    git clone https://github.com/dhiyami/Dhiyami.git
+    git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
     cd Dhiyami
     uv sync --extra desktop
     cd frontend && npm install && cd ..
@@ -155,7 +155,7 @@ programmatically. Every feature is accessible from the terminal.
 ### Install
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync
 ```
@@ -203,7 +203,7 @@ For programmatic access, the `dhiyami` class provides a high-level sync API.
 ### Install
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync
 ```

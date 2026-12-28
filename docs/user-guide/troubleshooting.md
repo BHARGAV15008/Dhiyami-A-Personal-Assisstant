@@ -6,7 +6,7 @@ When the brain fails, the Dhiyami window now shows the real cause instead of a g
 
 - **Copy details** — copies a markdown report (message, cause, model, provider, error text, diagnostics).
 - **Report as GitHub issue** — opens a pre-filled issue at
-  <https://github.com/codeWithNitish01/Dhiyami/issues/new>.
+  <https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues/new>.
 
 ### Browser console errors in a report
 

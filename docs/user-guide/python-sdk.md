@@ -12,7 +12,7 @@ The Dhiyami Python SDK provides a high-level interface for interacting with loca
 ## Installation
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync
 ```

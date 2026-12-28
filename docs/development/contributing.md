@@ -18,7 +18,7 @@ contribute code to Dhiyami.
 ### Clone and Install
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync --extra dev
 ```

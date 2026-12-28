@@ -324,7 +324,7 @@ Full layer-by-layer details, versions, optional dependencies and deployment note
 ### Option 1 — One-command browser app
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 ./scripts/quickstart.sh
 ```
@@ -334,7 +334,7 @@ The script checks Python/Node/Rust prerequisites, prepares dependencies, install
 ### Option 2 — Manual source setup
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 
 # Python dependencies

@@ -29,7 +29,7 @@ This guide provides the official, self-contained setup path for running Dhiyami'
 ## 1. Clone the repository
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 ```
 
@@ -143,7 +143,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 ## Fix a problem
 
-See [Troubleshooting](https://github.com/codeWithNitish01/Dhiyami#troubleshooting) in the README, or run `uv run dhiyami doctor`.
+See [Troubleshooting](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant#troubleshooting) in the README, or run `uv run dhiyami doctor`.
 
 ---
 

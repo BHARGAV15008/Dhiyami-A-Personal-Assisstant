@@ -43,7 +43,7 @@ Dhiyami is that stack. It is a framework for local-first personal AI, built arou
     Run the full chat UI locally with one script:
 
     ```bash
-    git clone https://github.com/dhiyami/Dhiyami.git
+    git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
     cd Dhiyami
     ./scripts/quickstart.sh
     ```
@@ -61,16 +61,16 @@ Dhiyami is that stack. It is a framework for local-first personal AI, built arou
     **Step 1.** Start the backend:
 
     ```bash
-    git clone https://github.com/dhiyami/Dhiyami.git
+    git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
     cd Dhiyami
     ./scripts/quickstart.sh
     ```
 
     **Step 2.** Download and open the desktop app:
 
-    [Download for macOS](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_universal.dmg){ .md-button .md-button--primary }
+    [Download for macOS](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_universal.dmg){ .md-button .md-button--primary }
 
-    Also available for [Windows](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_x64-setup.exe), [Linux (DEB)](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_amd64.deb), and [Linux (RPM)](https://github.com/dhiyami/Dhiyami/releases/latest/download/dhiyami_x86_64.rpm). See the [Downloads](downloads.md) page for details.
+    Also available for [Windows](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_x64-setup.exe), [Linux (DEB)](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_amd64.deb), and [Linux (RPM)](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases/latest/download/dhiyami_x86_64.rpm). See the [Downloads](downloads.md) page for details.
 
     The app connects to `http://localhost:8000` automatically.
 

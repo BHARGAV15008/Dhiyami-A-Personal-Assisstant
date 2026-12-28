@@ -7,7 +7,7 @@ Dhiyami includes a launchd property list (plist) for running the API server as a
 Before installing the service, ensure that Dhiyami is installed and the `dhiyami` command is available at `/usr/local/bin/dhiyami`. If you installed via `uv` or `pip` with a different prefix, adjust the path in the plist accordingly.
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git && cd Dhiyami && uv sync --extra server
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git && cd Dhiyami && uv sync --extra server
 which dhiyami  # Verify the installation path
 ```
 

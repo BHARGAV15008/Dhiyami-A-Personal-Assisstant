@@ -14,7 +14,7 @@ ollama pull qwen3.5:4b
 ### 2. Install and initialize Dhiyami
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync
 dhiyami init --preset chat-simple --force
@@ -113,7 +113,7 @@ The server is OpenAI-compatible, so any client that works with the OpenAI API ca
 ## Using the Desktop App
 
 1. Start the backend: `dhiyami serve` (or `./scripts/quickstart.sh`)
-2. Download and open the desktop app from the [releases page](https://github.com/dhiyami/Dhiyami/releases)
+2. Download and open the desktop app from the [releases page](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/releases)
 3. The app connects to `http://localhost:8000` automatically
 
 ## Switching Models

@@ -298,7 +298,7 @@ We recommend creating **one Slack app** that handles both. The App Manifest belo
 
 8. **(Optional) Set the app icon:**
    - Go to Basic Information → Display Information
-   - Upload the [Dhiyami icon](https://github.com/dhiyami/Dhiyami/blob/main/assets/dhiyami-slack-icon.png)
+   - Upload the [Dhiyami icon](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/blob/main/assets/dhiyami-slack-icon.png)
 
 ### Required Bot Token Scopes (reference)
 

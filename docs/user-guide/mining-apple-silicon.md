@@ -152,7 +152,7 @@ Session
 | `maturin build` complains about `tikv-jemallocator` | macOS SDK too old | Update macOS / Xcode |
 
 For anything not on this list, capture `~/.dhiyami/logs/mining/` and open
-an issue at https://github.com/dhiyami/Dhiyami/issues.
+an issue at https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues.
 
 ## What changes in v2 / v3
 

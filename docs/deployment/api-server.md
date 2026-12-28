@@ -7,7 +7,7 @@ Dhiyami includes an OpenAI-compatible API server built on FastAPI and uvicorn. I
 The server requires the `[server]` extra (FastAPI + uvicorn):
 
 ```bash
-git clone https://github.com/dhiyami/Dhiyami.git
+git clone https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
 cd Dhiyami
 uv sync --extra server
 ```

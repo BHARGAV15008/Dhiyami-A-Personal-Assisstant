@@ -6,7 +6,7 @@ Dhiyami can hear you, see your screen and act on your PC and phone, so security 
 
 **Please do not open a public issue, pull request or discussion for a security problem.**
 
-Report it privately: go to the [Security tab](https://github.com/codeWithNitish01/Dhiyami/security) and choose **Report a vulnerability**. Only the maintainers can see the report.
+Report it privately: go to the [Security tab](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/security) and choose **Report a vulnerability**. Only the maintainers can see the report.
 
 Please include:
 
