@@ -158,7 +158,7 @@ def main() -> None:
             '- "four rag backends, swap with one config change. been '
             'testing colbert on our docs and the retrieval quality jump is real"\n\n'
             "Only real facts. No invented stats. "
-            "Link: https://github.com/dhiyami/Dhiyami",
+            "Link: https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant",
             agent="orchestrator",
             tools=["think", "memory_search", "channel_send"],
             temperature=0.7,

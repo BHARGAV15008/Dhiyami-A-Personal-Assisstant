@@ -188,7 +188,7 @@ def _build_bug_prompt(author: str, tweet_id: str, text: str) -> str:
         f"Tweet from @{author} (tweet ID: {tweet_id}):\n"
         f'"{text}"\n\n'
         "1. call http_request to create a github issue:\n"
-        "   url: https://api.github.com/repos/dhiyami/Dhiyami/issues\n"
+        "   url: https://api.github.com/repos/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues\n"
         "   method: POST\n"
         '   headers: {"Authorization": "Bearer $GITHUB_TOKEN", '
         '"Accept": "application/vnd.github+json"}\n'
@@ -210,7 +210,7 @@ def _build_feature_prompt(author: str, tweet_id: str, text: str) -> str:
         f"Tweet from @{author} (tweet ID: {tweet_id}):\n"
         f'"{text}"\n\n'
         "1. call http_request to create a github issue:\n"
-        "   url: https://api.github.com/repos/dhiyami/Dhiyami/issues\n"
+        "   url: https://api.github.com/repos/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues\n"
         "   method: POST\n"
         f'   body: {{"title": "feature request: <title>", "body": "requested '
         f"via twitter by @{author}: {text}\", "
@@ -885,7 +885,7 @@ def _run_live(
                 success=True,
                 content=(
                     '{"number": 999, "html_url": '
-                    '"https://github.com/dhiyami/Dhiyami/issues/999"}'
+                    '"https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant/issues/999"}'
                 ),
             )
 

@@ -1571,7 +1571,7 @@ class DhiyamiApp:
             Item(
                 "Support Dhiyami",
                 lambda *_: webbrowser.open(
-                    "https://github.com/codeWithNitish01/Dhiyami#support-dhiyami"
+                    "https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant#support-dhiyami"
                 ),
             ),
             Item("Quit Dhiyami", self.quit),
