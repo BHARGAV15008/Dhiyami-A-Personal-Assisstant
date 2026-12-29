@@ -1,6 +1,6 @@
 # Dhiyami — Tech Stack & Architecture Documentation
 
-This document details every framework, library, AI model, architectural pattern, and tooling choice used in **Dhiyami**, verified directly against `package.json`, `vite.config.ts`, `tsconfig.json`, `server.ts`, `server/`, `shared/`, and `src/`.
+This document details every framework, library, AI model, architectural pattern, and tooling choice used in **Dhiyami** ([BHARGAV15008/Dhiyami-A-Personal-Assisstant](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant), branch `version2`), verified directly against `package.json`, `vite.config.ts`, `tsconfig.json`, `server.ts`, `server/`, `shared/`, and `src/`.
 
 ---
 
@@ -11,7 +11,7 @@ Dhiyami is a **single-repo, full-stack TypeScript web application**:
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │  Browser / Installable PWA  (React 19 + Vite 8 + Tailwind CSS v4)    │
-│  • 17-section workspace UI     • MediaPipe Hand Gestures (client)    │
+│  • 18-section workspace UI     • MediaPipe Hand Gestures (client)    │
 │  • Dhiyami Wake-Up overlay     • Three.js 3D Task Scanner (WebGL)    │
 │  • Web Speech Wake Word        • Web Audio API Voice Orb analyser    │
 │  • Workbox Service Worker (offline shell + NetworkFirst API cache)   │
@@ -141,7 +141,7 @@ Configured via **`vite-plugin-pwa ^2.0.0`** in `vite.config.ts`:
 
 ## 7. Testing & Developer Tooling
 
-- **Unit Test Runner**: Node.js built-in **`node:test`** + **`node:assert/strict`**, executed directly on TypeScript via `tsx --test shared/*.test.ts server/*.test.ts` (**123 tests** passing across 19 test files in `shared/` and 1 in `server/`)
+- **Unit Test Runner**: Node.js built-in **`node:test`** + **`node:assert/strict`**, executed directly on TypeScript via `tsx --test shared/*.test.ts server/*.test.ts` (**141 tests** passing across `shared/*.test.ts` and `server/*.test.ts`)
 - **Type Checking**: `tsc --noEmit` (`npm run lint`) with `skipLibCheck`, `isolatedModules`, and `allowImportingTsExtensions`
 - **Bundling & Transpilation**: `vite build` (`esbuild ^0.25.0` under the hood) with custom `copy-unbundled-src-assets` plugin to preserve `src/assets` paths in production builds
 - **CSS Post-Processing**: `@tailwindcss/vite` + `autoprefixer ^10.4.21`

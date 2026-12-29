@@ -8,7 +8,7 @@
 
 ## Screenshots & Live Preview
 
-
+![Dhiyami Live Demo](docs/assets/dhiyami-demo.webp)
 
 | Overview & Recharts Telemetry | AI Assistant & Pilot Mode |
 | :---: | :---: |
@@ -76,9 +76,11 @@
 - A **Gemini API key** (`GEMINI_API_KEY`) for AI chat, vision, transcription, voice design, and TTS features
 - *(Optional)* **Python 3.9+** only if you want to run the local PC hand-control bridge script
 
-### 1. Install Dependencies
+### 1. Clone & Install Dependencies
 
 ```bash
+git clone -b version2 https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant.git
+cd Dhiyami-A-Personal-Assisstant
 npm install
 ```
 
@@ -259,7 +261,7 @@ Safety guarantees built into the bridge script:
 ## Testing & Verification
 
 ```bash
-# Run unit test suite (shared/* and server/*)
+# Run unit test suite (141 tests across shared/* and server/*)
 npm test
 
 # Type-check with TypeScript
@@ -273,7 +275,8 @@ npm run build
 
 ## Community, Security & License
 
-- **[`LICENSE`](LICENSE)** — MIT License
+- **Repository**: [BHARGAV15008/Dhiyami-A-Personal-Assisstant](https://github.com/BHARGAV15008/Dhiyami-A-Personal-Assisstant) (active development on branch `version2`)
+- **[`LICENSE`](LICENSE)** — MIT License (`Copyright (c) 2026 BHARGAV15008`)
 - **[`SECURITY.md`](SECURITY.md)** — Defensive security architecture, secret isolation, and responsible disclosure
 - **[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)** — Community standards
 - **[`docs/TECH_STACK.md`](docs/TECH_STACK.md)** — Full dependency breakdown, Gemini model routing matrix, persistence design, and UI/design-system tokens
