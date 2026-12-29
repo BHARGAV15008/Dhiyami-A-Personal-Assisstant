@@ -15,13 +15,25 @@ coverage/
 # Logs & OS artifacts
 .DS_Store
 *.log
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 *.tmp
 *.bak
+*.swp
+*.swo
+
+# IDE & Editor state
+.vscode/
+.idea/
 
 # Secrets, environment & local data (NEVER commit real keys)
 .env
 .env.*
 !.env.example
+*.env
+*.secret
+*.secrets
 data/
 *.db
 *.sqlite*
