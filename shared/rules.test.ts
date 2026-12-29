@@ -23,7 +23,7 @@ test('isPrivateOrReservedIpv4 blocks private, loopback, and metadata addresses',
 });
 
 test('validateSafeExternalUrl allows public https/http and blocks unsafe targets', () => {
-  const valid = validateSafeExternalUrl('https://api.github.com/repos/dhiyami-ai/dhiyami');
+  const valid = validateSafeExternalUrl('https://api.github.com/repos/BHARGAV15008/Dhiyami-A-Personal-Assisstant');
   assert.equal(valid.ok, true);
 
   assert.equal(validateSafeExternalUrl('http://localhost:3000/api').ok, false);
