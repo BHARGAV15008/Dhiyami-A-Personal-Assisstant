@@ -22,14 +22,39 @@ coverage/
 .env
 .env.*
 !.env.example
-.env.example
 data/
 *.db
 *.sqlite*
 *.pem
 *.key
 *.crt
+*.p12
+*.pfx
+*.keystore
+*.jks
 secrets*.json
+credentials*.json
+serviceAccount*.json
+firebase-adminsdk*.json
+auth.json
+id_rsa*
+id_ed25519*
+.ssh/
+.git-credentials
+.netrc
+.npmrc
+*.token
+*.session
+# Runtime bridge pairing token & local logs (also covered by data/)
+pc-bridge-token*
+pc-bridge.log*
+
+# Local AI/agent tool state (may hold credentials or history)
+.claude/
+.opencode/
+.gemini/
+.codex/
+.aider*
 
 # Studio & test artifacts
 .aistudio/
